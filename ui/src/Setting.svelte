@@ -1,6 +1,8 @@
 <script>
   // One setting: its name and help on the left, the control on the right. A pending change shows a bar on the
   // left edge and the value it replaces; a value that differs from the BIOS default can be set back to it.
+  // The row keeps its size whatever happens: help is two lines (expanded only by clicking "more"), and the line
+  // under the control always exists and carries the range, the value being replaced or an input error.
   import Icon from "./Icon.svelte";
   import { optionsOf, labelOf, unitOf, promptOf, fmtNum, matchParts } from "./lib.js";
 
@@ -15,6 +17,16 @@
   const disabled = $derived(readonly || greyed || value === undefined);
   let draft = $state(null);
   let error = $state("");
+  let open = $state(false);         // help expanded by the user
+  let clamped = $state(false);      // help longer than two lines
+  // Measures once the help is laid out (and when the row's width changes) whether the two-line clamp hides text.
+  function measure(el) {
+    const check = () => { if (!open) clamped = el.scrollHeight > el.clientHeight + 1; };
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    check();
+    return { destroy: () => ro.disconnect() };
+  }
 
   function pick(v) {
     error = "";
@@ -46,10 +58,12 @@
       {#if !isDefault && pending === undefined}<span class="chip" title="BIOS default: {labelOf(item, item.default)}">changed</span>{/if}
     </div>
     {#if path}<button class="path" onclick={onpath}>{path}</button>{/if}
-    {#if item.help}<div class="help">{item.help}</div>{/if}
-    {#if pending !== undefined}<div class="was">now <b>{labelOf(item, value)}</b> · used after the next restart</div>{/if}
-    {#if greyed && !readonly}<div class="was muted">The BIOS greys this out with the current settings.</div>{/if}
-    {#if error}<div class="err">{error}</div>{/if}
+    {#if item.help}
+      <div class="helpbox">
+        <div class="help" class:open use:measure>{item.help}</div>
+        {#if clamped || open}<button class="more" class:open onclick={() => (open = !open)}>{open ? "less" : "more"}</button>{/if}
+      </div>
+    {/if}
   </div>
 
   <div class="ctl">
@@ -77,10 +91,15 @@
           onkeydown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { draft = null; e.currentTarget.blur(); } }} />
         {#if unit}<span class="unit">{unit}</span>{/if}
       </div>
-      <div class="hint">{#if unit === "mW" || unit === "mA"}{fmtNum(item, shown)}{:else}{range}{/if}</div>
     {:else}
       <span class="value muted">{item.kind}</span>
     {/if}
+    <!-- One line, always there: an input error, else the value a pending change replaces, else what the BIOS greys
+         out, else the numeric range or the value in W/A. -->
+    <div class="hint" class:err={!!error} class:pend={!error && pending !== undefined}
+      title={pending !== undefined && !error ? `Now ${labelOf(item, value)}; the new value is used after the next restart` : greyed && !readonly ? "The BIOS greys this out with the current settings" : ""}>
+      {#if error}{error}{:else if pending !== undefined}now {labelOf(item, value)} · after restart{:else if greyed && !readonly}greyed out by the BIOS{:else if item.kind === "numeric" && value !== undefined}{#if unit === "mW" || unit === "mA"}{fmtNum(item, shown)}{:else}{range}{/if}{/if}
+    </div>
   </div>
 
   <div class="acts">
@@ -93,10 +112,10 @@
 </div>
 
 <style>
-  .setting { display: grid; grid-template-columns: minmax(0, 1fr) 260px 28px; gap: 16px; align-items: center; padding: 10px 12px 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); position: relative; }
+  .setting { --rowbg: var(--panel); display: grid; grid-template-columns: minmax(0, 1fr) 260px 28px; gap: 16px; align-items: center; padding: 10px 12px 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); position: relative; }
   .setting:last-child { border-bottom: 0; }
   @media (max-width: 1240px) { .setting { grid-template-columns: minmax(0, 1fr) 210px 28px; gap: 12px; } }
-  .setting:hover { background: #282829; }
+  .setting:hover { --rowbg: #282829; background: var(--rowbg); }
   .setting.pending::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 0 2px 2px 0; background: var(--pending); }
   .text { min-width: 0; }
   .name { color: var(--strong); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -104,12 +123,13 @@
   .grey .name { color: var(--muted); }
   .lockicon { color: var(--faint); display: grid; }
   mark { background: #613214; color: var(--strong); border-radius: 2px; }
-  .help { color: var(--muted); font-size: 12px; margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .setting:hover .help { -webkit-line-clamp: 6; line-clamp: 6; }
-  .was { font-size: 12px; color: var(--pending); margin-top: 4px; }
-  .was b { font-weight: 600; }
-  .was.muted { color: var(--muted); }
-  .err { font-size: 12px; color: var(--bad); margin-top: 4px; }
+  .help { color: var(--muted); font-size: 12px; line-height: 18px; margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .help.open { display: block; overflow: visible; }
+  .helpbox { position: relative; }
+  /* "more" sits over the end of the second line (no space of its own), "less" after the open text. */
+  .more { all: unset; position: absolute; right: 0; bottom: 0; font-size: 11px; line-height: 18px; padding-left: 28px; color: var(--accent-2); cursor: pointer; background: linear-gradient(to right, transparent, var(--rowbg) 24px); }
+  .more.open { position: static; padding-left: 0; background: none; }
+  .more:hover { text-decoration: underline; }
   .path { all: unset; display: block; font-size: 11px; color: var(--accent-2); cursor: pointer; margin-top: 1px; }
   .path:hover { text-decoration: underline; }
   .ctl { display: flex; flex-direction: column; align-items: stretch; gap: 3px; }
@@ -125,7 +145,9 @@
   .num .input { flex: 1; text-align: right; }
   .num:has(.unit) .input { border-top-right-radius: 0; border-bottom-right-radius: 0; }
   .unit { height: 28px; display: grid; place-items: center; padding: 0 8px; border: 1px solid var(--line-2); border-left: 0; border-radius: 0 4px 4px 0; color: var(--muted); font-size: 12px; background: var(--panel-2); }
-  .hint { font-size: 11px; color: var(--faint); text-align: right; min-height: 15px; }
+  .hint { font-size: 11px; line-height: 15px; height: 15px; color: var(--faint); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hint.pend { color: var(--pending); }
+  .hint.err { color: var(--bad); }
   .value { text-align: right; color: var(--text); }
   .acts { display: grid; place-items: center; }
   .iconbtn { border: 0; background: transparent; color: var(--muted); width: 26px; height: 26px; display: grid; place-items: center; border-radius: 4px; cursor: pointer; }

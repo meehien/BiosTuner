@@ -13,11 +13,17 @@ const profiles = [
   { name: "Stock", created: 1797500000, bios: "1805", note: "", values: { "aod/0x9F": 0 } },
 ];
 window.mockApplied = null;
+// Events: the page's listen() registers a callback id; mockEmit delivers a payload to every listener of an event.
+const listeners = {};
+window.mockEmit = (event, payload) => { for (const h of listeners[event] ?? []) cbs[h]?.({ event, id: 0, payload }); };
+// Answers that arrive late, so the loading layout can be measured (ui-shots.js sets MOCK_SLOW before the page loads).
+const late = (v) => (window.MOCK_SLOW ? new Promise((r) => setTimeout(() => r(v), window.MOCK_SLOW)) : v);
 window.__TAURI_INTERNALS__ = {
   metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
   transformCallback: (cb) => { const id = ++n; cbs[id] = cb; return id; },
   unregisterCallback: () => {},
   invoke: async (cmd, args) => {
+    if (cmd === "plugin:event|listen") { (listeners[args.event] ??= []).push(args.handler); return args.handler; }
     if (cmd.startsWith("plugin:") && cmd !== "plugin:dialog|open") return cmd.includes("is_maximized") ? false : null;
     switch (cmd) {
       case "info": return { system: { bios: "1805", bios_date: "09/18/2026", board: "ROG STRIX X870-I GAMING WIFI", vendor: "ASUSTeK COMPUTER INC.", admin: true },
@@ -30,13 +36,14 @@ window.__TAURI_INTERNALS__ = {
         for (const c of args.changes) values.numbers[c.id] = c.value;
         return { snapshot: "2026-12-19_15-02-11", outcomes: args.changes.map((c) => ({ id: c.id, prompt: c.id, from: 0, to: c.value, ok: true, message: "written" })) };
       }
-      case "snapshots": return snaps;
+      case "snapshots": return late(snaps);
       case "snapshot_diff": return [["aod/0x9F", 400000, 999999999], ["aod/0xA6", 900, 1000], ["aod/0xAF", 1, 0]];
       case "snapshot_changes": return [{ id: "aod/0x9F", value: 400000 }];
-      case "profiles": return profiles;
+      case "profiles": return late(profiles);
       case "profile_changes": return [{ id: "aod/0x9F", value: 230000 }];
       case "set_changes_hidden": window.mockHidden = args.hidden; return null;
-      case "fw_status": {
+      case "fw_status": return late(await window.__TAURI_INTERNALS__.invoke("fw_status_now"));
+      case "fw_status_now": {
         const target = { via: "BootOrder", option: { name: "Boot0004", description: "UEFI OS", partition: "fb7e0867-1f54-46bd-be93-d296bfac5600" }, volume: "\\\\?\\Volume{fb7e0867-1f54-46bd-be93-d296bfac5600}\\", location: "disk 1, partition 1" };
         return { installed: "1805", staged: { ...(window.mockStaged ?? { flag: false, files: [], elsewhere: ["disk 0, partition 1: BiosTuner-1817.cap"], boot_next: null }), target }, staged_error: null, last: null, bitlocker: "off or suspended",
           cleanup: window.mockStaged ? null : { removed: ["disk 1, partition 1: BiosTuner-1805.cap"], boot_next_cleared: true, waiting: null }, cleanup_error: null };

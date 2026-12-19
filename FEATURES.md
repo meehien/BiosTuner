@@ -1,5 +1,13 @@
 # BiosTuner features
 
+## 0.3.3 (#6)
+- Nothing changes size by itself: setting help and release notes stay at two lines (click "more" to read on, no
+  growth on hover); each setting keeps one status line under its control for the range, the value being replaced or
+  an input error; per-core errors replace the reference value in place; overview and BIOS update cards keep their
+  layout with placeholders while loading; digits are equal width; the Write button has a fixed width.
+- build/ui-shots.js checks it (view 19): positions and sizes of cards and rows before and after hover, changes, input
+  errors, live samples and loading must match within half a pixel.
+
 ## 0.3.2 (#5)
 - BIOS update: staging pins the partition with BootNext (the firmware's module reads BootNext first and deletes it),
   writes BiosTunerData/firmware/staged.json, and sets the request bit last. When the request is no longer pending

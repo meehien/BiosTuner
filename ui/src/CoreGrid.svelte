@@ -38,7 +38,7 @@
   {#each signs as _, k}
     {@const v = signed(k)}
     <div class="core" class:pending={changed(k)}>
-      <div class="head"><span class="cn">Core {k}</span>{#if ref[k] !== undefined}<span class="now" title="{refLabel}'s stored value">{refLabel} {ref[k] > 0 ? `+${ref[k]}` : ref[k]}</span>{/if}</div>
+      <div class="head"><span class="cn">Core {k}</span>{#if errors[k]}<span class="now bad" title="Allowed: {errors[k]}">{errors[k]}</span>{:else if ref[k] !== undefined}<span class="now" title="{refLabel}'s stored value">{refLabel} {ref[k] > 0 ? `+${ref[k]}` : ref[k]}</span>{/if}</div>
       <div class="edit">
         <button class="stp" {disabled} aria-label="Core {k} one lower" onclick={() => step(k, -1)}>−</button>
         <input class="input mono" {disabled} aria-label="Core {k} Curve Optimizer"
@@ -48,7 +48,6 @@
           onkeydown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "ArrowUp") { e.preventDefault(); step(k, 1); } if (e.key === "ArrowDown") { e.preventDefault(); step(k, -1); } }} />
         <button class="stp" {disabled} aria-label="Core {k} one higher" onclick={() => step(k, 1)}>+</button>
       </div>
-      {#if errors[k]}<div class="err">{errors[k]}</div>{/if}
     </div>
   {/each}
 </div>
@@ -69,5 +68,5 @@
   .stp:hover:not(:disabled) { background: var(--hover); color: var(--text); }
   .stp:disabled { cursor: default; opacity: 0.5; }
   .pending .input { color: var(--pending); }
-  .err { font-size: 11px; color: var(--bad); margin-top: 4px; }
+  .now.bad { color: var(--bad); }
 </style>

@@ -16,6 +16,16 @@
   let checked = $state(null);
   let confirm = $state(null);
   let showAll = $state(false);
+  // Release notes: two lines, expanded only by clicking "more" (no size change on hover).
+  let openDesc = $state({});
+  let clampedDesc = $state({});
+  function measure(el, key) {
+    const check = () => { if (!openDesc[key]) { const c = el.scrollHeight > el.clientHeight + 1; if (c !== !!clampedDesc[key]) clampedDesc = { ...clampedDesc, [key]: c }; } };
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    check();
+    return { destroy: () => ro.disconnect() };
+  }
 
   const installed = $derived(info?.system?.bios ?? "");
   const vnum = (v) => Number(v);
@@ -49,6 +59,7 @@
   async function cancel() {
     try { await invoke("fw_cancel"); await loadStatus(); } catch (e) { onerror(String(e)); }
   }
+  const fwTarget = $derived(status?.staged?.target);
   const staged = $derived(status?.staged?.flag && status?.staged?.files?.length);
   const stagedVersion = $derived(status?.staged?.files?.[0]?.replace(/^BiosTuner-/, "").replace(/\.cap$/i, "") ?? "");
   const shown = $derived((releases ?? []).filter((r, k) => showAll || k < 6 || r.version === installed));
@@ -67,14 +78,17 @@
       <div class="big">BIOS {installed}</div>
       <div class="kv">
         <span>Settings catalogues</span><span>{info?.catalogues?.join(", ")}</span>
-        {#if status?.bitlocker}<span>BitLocker</span><span>{status.bitlocker}</span>{/if}
-        {#if status?.staged?.target}{@const t = status.staged.target}<span title="The firmware reads \EFI\UpdateCapsule from the partition of BootNext's boot option, else of the first BootOrder option on an EFI system partition">Update read from</span><span title="{t.option.name} via {t.via}">{t.option.description}, {t.location}</span>{/if}
+        <span>BitLocker</span><span>{status?.bitlocker ?? "–"}</span>
+<span title="The firmware reads \EFI\UpdateCapsule from the partition of BootNext's boot option, else of the first BootOrder option on an EFI system partition">Update read from</span><span title={fwTarget ? `${fwTarget.option.name} via ${fwTarget.via}` : ""}>{fwTarget ? `${fwTarget.option.description}, ${fwTarget.location}` : "–"}</span>
         {#if status?.last}<span>Last update by the firmware</span><span class:okc={status.last.status === 0} class:badc={status.last.status !== 0}>{status.last.status_text}</span><span>When</span><span>{status.last.processed} UTC</span>{/if}
       </div>
     </section>
     <section class="card" class:ready={staged}>
       <h3><Icon name="restart" size={14} />Next restart</h3>
-      {#if staged}
+      {#if !status}
+        <div class="big muted">Checking…</div>
+        <div class="note">Reading the firmware’s update state.</div>
+      {:else if staged}
         <div class="big pend">Installs BIOS {stagedVersion}</div>
         <div class="note">The capsule is in \EFI\UpdateCapsule on {status.staged.target?.location ?? "the EFI system partition"} (boot option “{status.staged.target?.option?.description}”{status.staged.boot_next ? `, pinned with BootNext = ${status.staged.boot_next}` : ""}), where the firmware looks, and the firmware is told to flash it. After the restart BiosTuner removes whatever is left. The screen stays dark or shows ASUS’s progress for a few minutes; keep the power on.</div>
         <div class="acts"><button class="btn primary" onclick={() => onrestart(false)}><Icon name="restart" size={14} />Restart now</button><button class="btn" onclick={cancel}>Cancel the update</button></div>
@@ -131,7 +145,8 @@
               {#if vnum(r.version) < vnum(installed)}<span class="chip">older</span>{/if}
               <span class="muted small">{r.size}</span>
             </div>
-            <div class="desc">{r.description}</div>
+            <div class="descbox"><div class="desc" class:open={openDesc[r.version]} use:measure={r.version}>{r.description}</div>
+              {#if clampedDesc[r.version] || openDesc[r.version]}<button class="more" class:open={openDesc[r.version]} onclick={() => (openDesc = { ...openDesc, [r.version]: !openDesc[r.version] })}>{openDesc[r.version] ? "less" : "more"}</button>{/if}</div>
           </div>
           {#if busy === r.version}
             <div class="prog"><span class="muted small">{pct === null ? "Downloading…" : `${pct} %`}</span><div class="bar"><i style="width:{pct ?? 5}%"></i></div></div>
@@ -201,7 +216,12 @@
   .grow { flex: 1; min-width: 0; }
   .chips { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   .desc { color: var(--muted); font-size: 12px; margin-top: 3px; white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .rel:hover .desc { -webkit-line-clamp: 8; line-clamp: 8; }
+  .desc { line-height: 18px; }
+  .desc.open { display: block; overflow: visible; }
+  .descbox { position: relative; }
+  .more { all: unset; position: absolute; right: 0; bottom: 0; font-size: 11px; line-height: 18px; padding-left: 28px; color: var(--accent-2); cursor: pointer; background: linear-gradient(to right, transparent, var(--panel) 24px); }
+  .more.open { position: static; padding-left: 0; background: none; }
+  .more:hover { text-decoration: underline; }
   .prog { width: 150px; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
   .bar { width: 100%; height: 4px; background: var(--line-2); border-radius: 2px; overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--accent-2); transition: width 0.2s; }

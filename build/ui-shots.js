@@ -99,18 +99,79 @@ const views = [
     const t = await p.locator(".crow .t").allTextContents();
     if (t.length !== 16) throw new Error(`expected 16 changes, got ${t.length}: ${t.join(", ")}`);
   }],
+  // Layout stability: nothing may move or change size on hover, on a change, on live samples or when data arrives.
+  ["19-layout-stability", async (p) => {
+    // Positions in the page's content (main's scroll added back), so scrolling to reach an element is not a "move".
+    const rects = (sel) => p.$$eval(sel, (els) => { const sc = document.querySelector("main")?.scrollTop ?? 0; return els.map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.x * 2) / 2, Math.round((r.y + sc) * 2) / 2, Math.round(r.width * 2) / 2, Math.round(r.height * 2) / 2]; }); });
+    const same = (what, a, b) => {
+      if (a.length !== b.length) throw new Error(`${what}: ${a.length} elements, then ${b.length}`);
+      a.forEach((r, i) => { if (r.some((v, k) => Math.abs(v - b[i][k]) > 0.5)) throw new Error(`${what} #${i} moved: ${r} -> ${b[i]}`); });
+    };
+    // Overview, measured while snapshots and profiles are still loading (MOCK_SLOW), then after, then during live samples.
+    await p.waitForSelector(".card");
+    const cards = ".grid > .card, .grid > .card .big, .grid > .card .kv > span, .grid > .card .note";
+    const before = await rects(".grid > .card");
+    await p.waitForSelector(".card:has-text('before applying changes')");
+    same("overview cards after loading", before, await rects(".grid > .card"));
+    const live0 = await rects(cards);
+    const samples = [
+      { package_w: 47.3, core_mhz: [5303], utility_pct: 4.8 }, { package_w: 151.9, core_mhz: [3000, 5711], utility_pct: 100.0 },
+      { package_w: 8.1, core_mhz: [599], utility_pct: 0.4 }, { package_w: 199.8, core_mhz: [5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5800], utility_pct: 61.2, perf_limit_pct: 87 },
+    ];
+    for (const x of samples) {
+      await p.evaluate((x) => window.mockEmit("live", { note: "", core_w: new Array(16).fill(1.1), perf_limit_pct: 100, samples: 2, ...x }), x);
+      await p.waitForTimeout(60);
+      same(`overview with package ${x.package_w} W`, live0, await rects(cards));
+    }
+    // Setting rows: hover each, then change values; no row may move.
+    for (const [page, sub] of [["AMD Overclocking", "Manual CPU Overclocking"], ["AMD Overclocking", "Precision Boost Overdrive"], ["Boot", "Boot Configuration"]]) {
+      await nav(p, page);
+      if (sub) await p.click(`.subform:has-text('${sub}')`);
+      await p.waitForSelector(".setting");
+      await p.waitForTimeout(100);
+      const rows = await rects(".setting");
+      for (const r of await p.$$(".setting")) {
+        await r.hover();
+        same(`${sub ?? page} rows while hovering`, rows, await rects(".setting"));
+      }
+      await p.mouse.move(0, 0);
+      if (sub === "Precision Boost Overdrive") {
+        const ppt = p.locator('input[aria-label="PPT Limit [mW]"]'); await ppt.fill("230000"); await ppt.press("Enter");
+        await p.locator('select[aria-label="Precision Boost Overdrive Scalar"]').selectOption({ label: "8X" });
+        const tdc = p.locator('input[aria-label="TDC Limit [mA]"]'); await tdc.fill("abc"); await tdc.press("Enter");
+        same("PBO rows after changes and an input error", rows, await rects(".setting"));
+      }
+    }
+    // Per-core grid: an input error keeps the grid in place.
+    await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('Precision Boost Overdrive')"); await p.click(".subform:has(.t:text-is('Curve Optimizer'))");
+    await p.locator('select[aria-label="Curve Optimizer"]').selectOption({ label: "Per Core" });
+    await p.waitForSelector(".core");
+    const coreRects = await rects(".core");
+    const c3 = p.locator('input[aria-label="Core 3 Curve Optimizer"]'); await c3.fill("+99"); await c3.press("Enter");
+    same("per-core grid after an input error", coreRects, await rects(".core"));
+    // BIOS update: the two cards keep their size while the status loads, and release rows on hover.
+    await nav(p, "BIOS update");
+    await p.waitForSelector(".top .card");
+    const top0 = await rects(".top .card, .top .kv > span");
+    await p.waitForSelector(".kv:has-text('UEFI OS')");
+    same("BIOS update cards after the status arrived", top0, await rects(".top .card, .top .kv > span"));
+    await p.waitForSelector(".rel");
+    const rel = await rects(".rel");
+    for (const r of await p.$$(".rel")) { await r.hover(); same("release rows while hovering", rel, await rects(".rel")); }
+  }, { slow: 300 }],
 ];
 
 srv.listen(0, async () => {
   const port = srv.address().port;
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || "/usr/bin/chromium", args: ["--no-sandbox"] });
   let failed = 0;
-  for (const [name, act] of views) {
+  for (const [name, act, opts] of views) {
     const ctx = await browser.newContext({ viewport: { width: 1360, height: 860 }, deviceScaleFactor: scale, colorScheme: "dark" });
     const p = await ctx.newPage();
     const errors = [];
     p.on("pageerror", (e) => errors.push(String(e)));
     p.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+    if (opts?.slow) await p.addInitScript((ms) => { window.MOCK_SLOW = ms; }, opts.slow);
     try {
       await p.goto(`http://127.0.0.1:${port}/`);
       await p.waitForSelector(".side .navbtn");

@@ -27,8 +27,8 @@
   let busy = $state("");
   let report = $state(null);
   let dialog = $state(null);           // {kind: "apply"|"profile"|"restart"|"error", ...}
-  let snaps = $state([]);
-  let profiles = $state([]);
+  let snaps = $state(null);            // null until read: the cards keep their layout with placeholders
+  let profiles = $state(null);
   let snapDiff = $state({});           // snapshot name -> [[id, then, now]]
   let profileName = $state("");
   let profileNote = $state("");
@@ -147,6 +147,8 @@
     try { values = await invoke("values"); } catch (e) { loadError = String(e); }
   }
   const okLive = (l) => l && !l.note && l.samples > 0;
+  const liveOk = $derived(okLive(live));
+  const lastSnap = $derived(snaps?.[0]);
   const busiest = $derived.by(() => {
     if (!okLive(live)) return null;
     let k = -1;
@@ -438,16 +440,14 @@
 
             <section class="card">
               <h3><Icon name="monitor" size={14} />CPU now <span class="src" title="Windows' performance counters: the CPU's RAPL energy counters and the clocks Windows measures; updated every second">Windows</span></h3>
-              {#if okLive(live)}
-                <div class="big">{live.package_w?.toFixed(1)} W<span class="small muted">&nbsp;package</span></div>
-                <div class="kv">
-                  <span>Cores together</span><span>{coresW?.toFixed(1)} W</span>
-                  <span>Fastest{busiest ? ` (core ${busiest.core})` : ""}</span><span>{busiest ? `${(busiest.mhz / 1000).toFixed(2)} GHz` : "–"}</span>
-                  <span>Load</span><span>{live.utility_pct?.toFixed(1)} %</span>
-                  <span title="Windows' % Performance Limit: below 100 when power, thermal or other limits hold the clocks back">Performance limit</span><span>{live.perf_limit_pct == null ? "–" : live.perf_limit_pct >= 100 ? "none" : `${live.perf_limit_pct.toFixed(0)} %`}</span>
-                </div>
-                <div class="note small">No temperature: Windows gives none for this CPU without a driver.</div>
-              {:else}<div class="note">{live?.note || "Reading…"}</div>{/if}
+              <div class="big">{liveOk ? live.package_w?.toFixed(1) : "–"} W<span class="small muted">&nbsp;package</span></div>
+              <div class="kv">
+                <span>Cores together</span><span>{liveOk ? `${coresW?.toFixed(1)} W` : "–"}</span>
+                <span>Fastest{liveOk && busiest ? ` (core ${busiest.core})` : ""}</span><span>{liveOk && busiest ? `${(busiest.mhz / 1000).toFixed(2)} GHz` : "–"}</span>
+                <span>Load</span><span>{liveOk ? `${live.utility_pct?.toFixed(1)} %` : "–"}</span>
+                <span title="Windows' % Performance Limit: below 100 when power, thermal or other limits hold the clocks back">Performance limit</span><span>{!liveOk || live.perf_limit_pct == null ? "–" : live.perf_limit_pct >= 100 ? "none" : `${live.perf_limit_pct.toFixed(0)} %`}</span>
+              </div>
+              <div class="note small" title={live?.note || ""}>{live?.note ? `Not available: ${live.note}` : liveOk ? "No temperature: Windows gives none for this CPU without a driver." : "Waiting for Windows' first sample…"}</div>
             </section>
 
             <section class="card">
@@ -491,14 +491,14 @@
             </section>
             <section class="card">
               <h3><Icon name="history" size={14} />Snapshots <button class="link" onclick={() => go({ kind: "snapshots" })}>Open</button></h3>
-              {#if snaps.length}
-                <div class="big">{fmtAgo(snaps[0].time)}</div>
-                <div class="kv"><span>Last</span><span>{fmtTime(snaps[0].time)}</span><span>Why</span><span>{snaps[0].reason}</span><span>Kept</span><span>{snaps.length}</span></div>
-              {:else}<div class="note">None yet. One is taken before every write.</div>{/if}
+              <div class="big">{snaps === null ? "–" : lastSnap ? fmtAgo(lastSnap.time) : "None yet"}</div>
+              <div class="kv"><span>Last</span><span>{lastSnap ? fmtTime(lastSnap.time) : "–"}</span><span>Why</span><span>{lastSnap ? lastSnap.reason : snaps === null ? "–" : "one is taken before every write"}</span><span>Kept</span><span>{snaps === null ? "–" : snaps.length}</span></div>
             </section>
             <section class="card span2">
               <h3><Icon name="bookmark" size={14} />Profiles <button class="link" onclick={() => go({ kind: "profiles" })}>Open</button></h3>
-              {#if profiles.length}
+              {#if profiles === null}
+                <div class="note">Reading…</div>
+              {:else if profiles.length}
                 <div class="plist">{#each profiles.slice(0, 4) as p}<button class="pitem" onclick={() => toPending("profile_changes", { name: p.name }, `“${p.name}”`)} title="Load: lists what differs as changes"><span class="grow">{p.name}</span><span class="muted small">{Object.keys(p.values).length} setting{Object.keys(p.values).length === 1 ? "" : "s"}</span></button>{/each}</div>
               {:else}<div class="note">No profiles yet. Save the current settings as one to come back to them.</div>{/if}
             </section>
@@ -566,7 +566,7 @@
           <div class="pagehead"><div><h1>Profiles</h1><div class="sub">Named sets of the settings Windows can change, kept in BiosTunerData</div></div>
             <div class="tools"><button class="btn" onclick={openCmo}><Icon name="file" size={14} />Open an ASUS profile (.CMO)…</button>
               <button class="btn primary" onclick={() => (dialog = { kind: "profile" })}><Icon name="plus" size={14} />Save current settings…</button></div></div>
-          {#if profiles.length}
+          {#if profiles?.length}
             <div class="list">
               {#each profiles as p (p.name)}
                 <div class="row">
@@ -584,7 +584,7 @@
         <div class="page">
           <div class="pagehead"><div><h1>Snapshots</h1><div class="sub">Every settings store, saved before each write and on request</div></div>
             <button class="btn" onclick={takeSnap}><Icon name="plus" size={14} />Take a snapshot</button></div>
-          {#if snaps.length}
+          {#if snaps?.length}
             <div class="list">
               {#each snaps as s (s.name)}
                 <div class="row">
@@ -740,7 +740,7 @@
   .tbtn { height: 24px; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; position: relative; }
   .tbtn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
   .tbtn.on { color: var(--text); }
-  .tbtn.write { background: var(--accent); color: #fff; padding: 0 12px; margin-right: 4px; }
+  .tbtn.write { background: var(--accent); color: #fff; padding: 0 12px; margin-right: 4px; min-width: 96px; justify-content: center; }
   .tbtn.write:hover:not(:disabled) { background: var(--accent-2); color: #fff; }
   .tbtn.write:disabled { background: #2d2d2d; color: var(--faint); cursor: default; }
   .tbtn .n { position: absolute; top: -2px; right: -4px; }

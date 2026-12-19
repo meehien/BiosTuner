@@ -29,7 +29,8 @@
 
 * { box-sizing: border-box; }
 html, body, #app { height: 100%; margin: 0; overflow: hidden; }
-body { background: var(--bg); user-select: none; }
+body { background: var(--bg); user-select: none; font-variant-numeric: tabular-nums; }
+/* tabular-nums: digits of equal width, so values that change (live readings, counts) do not shift the text around them. */
 button, input, select { font: inherit; color: inherit; }
 :focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 
