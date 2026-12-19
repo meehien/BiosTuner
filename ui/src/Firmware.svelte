@@ -76,7 +76,7 @@
       <h3><Icon name="restart" size={14} />Next restart</h3>
       {#if staged}
         <div class="big pend">Installs BIOS {stagedVersion}</div>
-        <div class="note">The capsule is in \EFI\UpdateCapsule on {status.staged.target?.location ?? "the EFI system partition"} (boot option “{status.staged.target?.option?.description}”), where the firmware looks, and the firmware is told to flash it. The screen stays dark or shows ASUS’s progress for a few minutes; keep the power on.</div>
+        <div class="note">The capsule is in \EFI\UpdateCapsule on {status.staged.target?.location ?? "the EFI system partition"} (boot option “{status.staged.target?.option?.description}”{status.staged.boot_next ? `, pinned with BootNext = ${status.staged.boot_next}` : ""}), where the firmware looks, and the firmware is told to flash it. After the restart BiosTuner removes whatever is left. The screen stays dark or shows ASUS’s progress for a few minutes; keep the power on.</div>
         <div class="acts"><button class="btn primary" onclick={() => onrestart(false)}><Icon name="restart" size={14} />Restart now</button><button class="btn" onclick={cancel}>Cancel the update</button></div>
       {:else if status?.staged_error}
         <div class="note">{status.staged_error}</div>
@@ -87,6 +87,12 @@
     </section>
   </div>
 
+  {#if status?.cleanup && (status.cleanup.removed.length || status.cleanup.boot_next_cleared || status.cleanup.waiting)}
+    <div class="banner info"><Icon name="check" /><div><b>Cleaned up after the update’s restart:</b>
+      {status.cleanup.removed.length ? `removed ${status.cleanup.removed.join(", ")}` : "no capsule was left"}{status.cleanup.boot_next_cleared ? "; BootNext removed" : ""}.{#if status.cleanup.waiting} {status.cleanup.waiting}.{/if}</div></div>
+  {:else if status?.cleanup_error}
+    <div class="banner"><Icon name="warn" /><div><b>The clean-up after the update’s restart failed:</b> {status.cleanup_error}</div></div>
+  {/if}
   {#if status?.staged?.elsewhere?.length}
     <div class="banner warn"><Icon name="warn" /><div><b>Old BiosTuner capsules on another EFI system partition, where the firmware does not look:</b> {status.staged.elsewhere.join(", ")}. Installing or cancelling removes them.</div></div>
   {/if}
@@ -145,7 +151,7 @@
       <h3>Install BIOS {confirm.version} at the next restart?</h3>
       <ul>
         <li>BiosTuner saves a snapshot and a profile “Before BIOS {confirm.version}” of the current settings first.</li>
-        <li>The capsule goes to {status?.staged?.target ? `${status.staged.target.location} (boot option “${status.staged.target.option.description}”)` : "the EFI system partition"}: the firmware reads updates from the partition of its first boot option.</li>
+        <li>The capsule goes to {status?.staged?.target ? `${status.staged.target.location} (boot option “${status.staged.target.option.description}”)` : "the EFI system partition"}: the firmware reads updates from the partition of BootNext’s boot option, else of its first boot option. BootNext is set to that option, so the restart uses it even if the boot order changes. If that disk is missing at the restart, nothing is flashed; BiosTuner removes the capsule and BootNext at its next start.</li>
         <li>A BIOS update sets every setting back to its default. AMD Overclocking and Setup settings come back with the profile{info?.catalogues?.includes(confirm.version) ? "" : " once BiosTuner has this version’s catalogue"}; Ai Tweaker settings (LLC, VRM, voltages) come back by loading your .CMO in the BIOS (Tool › ASUS User Profile).</li>
         <li>If BitLocker protects the system drive, it is suspended for this one restart (the update changes what the TPM measures) and resumes by itself.</li>
         <li>The firmware checks ASUS’s signature before flashing. Keep the PC powered until Windows is back.</li>
@@ -203,6 +209,8 @@
   .banner { display: flex; gap: 10px; padding: 10px 14px; border: 1px solid #7a2525; border-radius: 6px; font-size: 12px; line-height: 1.5; }
   .banner :global(svg) { color: var(--bad); flex: none; }
   .banner.warn { border-color: #6b5b00; }
+  .banner.info { border-color: #2f6b45; }
+  .banner.info :global(svg) { color: var(--ok); }
   .banner.warn :global(svg) { color: var(--warn); }
   .foot { margin: 4px 2px 0; line-height: 1.5; }
   .muted { color: var(--muted); }

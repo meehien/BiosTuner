@@ -28,6 +28,8 @@ struct AppState {
     settings: Mutex<Settings>,
     /// The latest CPU readings (Windows' counters, one sample a second, see live.rs).
     live: std::sync::Arc<Mutex<live::Live>>,
+    /// What the clean-up after a BIOS update restart did at this start (see firmware::clean_up).
+    cleanup: Mutex<Option<Result<firmware::Cleanup, String>>>,
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -261,7 +263,7 @@ fn fw_stage(st: State<'_, AppState>, checked: firmware::Checked) -> Result<firmw
         Some(false) => {}
         None => return Err("BitLocker's state could not be read, so nothing was staged".into()),
     }
-    firmware::stage(n, &checked).map_err(|e| format!("{e:#}"))
+    firmware::stage(n, &checked, &fw_dir).map_err(|e| format!("{e:#}"))
 }
 
 #[derive(Serialize)]
@@ -271,6 +273,9 @@ struct FwStatus {
     staged_error: Option<String>,
     last: Option<firmware::CapsuleResult>,
     bitlocker: String,
+    /// What the clean-up after a BIOS update restart did when the app started.
+    cleanup: Option<firmware::Cleanup>,
+    cleanup_error: Option<String>,
 }
 
 #[tauri::command]
@@ -285,12 +290,17 @@ fn fw_status(st: State<'_, AppState>) -> Result<FwStatus, String> {
         Some(false) => "off or suspended",
         None => "state unknown",
     };
-    Ok(FwStatus { installed: sys::system().bios, staged, staged_error, last: firmware::last_result(n).ok().flatten(), bitlocker: bitlocker.into() })
+    let (cleanup, cleanup_error) = match st.cleanup.lock().unwrap().clone() {
+        Some(Ok(c)) => (Some(c), None),
+        Some(Err(e)) => (None, Some(e)),
+        None => (None, None),
+    };
+    Ok(FwStatus { installed: sys::system().bios, staged, staged_error, last: firmware::last_result(n).ok().flatten(), bitlocker: bitlocker.into(), cleanup, cleanup_error })
 }
 
 #[tauri::command]
 fn fw_cancel(st: State<'_, AppState>) -> Result<firmware::Staged, String> {
-    firmware::cancel(nv(&st)?).map_err(|e| format!("{e:#}"))
+    firmware::cancel(nv(&st)?, &sub(&st, "firmware")?).map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]
@@ -348,8 +358,23 @@ fn main() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(AppState { cat: Catalog::for_bios(&sys::system().bios), data: data.clone(), nv, settings: Mutex::new(settings), live: Default::default() })
+        .manage(AppState { cat: Catalog::for_bios(&sys::system().bios), data: data.clone(), nv, settings: Mutex::new(settings), live: Default::default(), cleanup: Mutex::new(None) })
         .setup(move |app| {
+            // After a restart: remove what a staged BIOS update left (only when BiosTuner staged one and the firmware
+            // took the request), off the UI thread because it mounts the EFI system partitions.
+            {
+                use tauri::Manager;
+                let h = app.handle().clone();
+                std::thread::spawn(move || {
+                    let st = h.state::<AppState>();
+                    let (Ok(n), Ok(dir)) = (crate::nv(&st), sub(&st, "firmware")) else { return };
+                    match firmware::clean_up(n, &dir) {
+                        Ok(Some(c)) => *st.cleanup.lock().unwrap() = Some(Ok(c)),
+                        Ok(None) => {}
+                        Err(e) => *st.cleanup.lock().unwrap() = Some(Err(format!("{e:#}"))),
+                    }
+                });
+            }
             // CPU readings: Windows collects the counters once a second and signals; each sample goes to the page.
             {
                 use tauri::{Emitter, Manager};

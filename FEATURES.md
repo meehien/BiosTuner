@@ -1,5 +1,11 @@
 # BiosTuner features
 
+## 0.3.2 (#5)
+- BIOS update: staging pins the partition with BootNext (the firmware's module reads BootNext first and deletes it),
+  writes BiosTunerData/firmware/staged.json, and sets the request bit last. When the request is no longer pending
+  after a restart, the app and the CLI remove BiosTuner's capsules from every EFI system partition and a BootNext still
+  pointing at its option at their next start; the BIOS update page shows what was removed.
+
 ## 0.3.1 (#4)
 - BIOS update: the capsule goes to the EFI system partition the firmware reads (BootNext's boot option, else the
   first BootOrder option on an ESP, as BIOS 1805's capsule-on-disk module does), no longer Windows' system ESP; the

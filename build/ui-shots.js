@@ -74,11 +74,11 @@ const views = [
   }],
   ["16-bios-update", async (p) => {
     await nav(p, "BIOS update"); await p.waitForSelector(".rel:has-text('1817')");
-    await p.waitForSelector(".kv:has-text('UEFI OS, disk 1, partition 1')"); await p.waitForSelector(".banner.warn:has-text('disk 0, partition 1')");
+    await p.waitForSelector(".kv:has-text('UEFI OS, disk 1, partition 1')"); await p.waitForSelector(".banner.warn:has-text('disk 0, partition 1')"); await p.waitForSelector(".banner.info:has-text('BootNext removed')");
     await p.locator(".rel", { hasText: "1817" }).locator("text=Download and check").click();
     await p.waitForSelector(".checked:has-text('passed every check')");
     await p.click("text=Install at the next restart…"); await p.waitForSelector(".dialog:has-text('Install BIOS 1817')");
-    await p.click(".dialog .btn.primary"); await p.waitForSelector(".card:has-text('Installs BIOS 1817')"); await p.waitForSelector(".note:has-text('disk 1, partition 1')");
+    await p.click(".dialog .btn.primary"); await p.waitForSelector(".card:has-text('Installs BIOS 1817')"); await p.waitForSelector(".note:has-text('disk 1, partition 1')"); await p.waitForSelector(".note:has-text('BootNext = Boot0004')");
     if (await p.locator(".banner.warn").count()) throw new Error("the old capsule warning stays after staging");
   }],
   ["17-open-cmo", async (p) => {

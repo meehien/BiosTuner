@@ -110,6 +110,15 @@ fn run() -> Result<()> {
     };
     let rest = &args[1..];
     let system = sys::system();
+    // After a restart: remove what a staged BIOS update left (only when BiosTuner staged one and nothing is pending).
+    if nv_dir.is_none() && paths::sub("firmware").is_ok_and(|d| firmware::marker(&d).is_some()) {
+        let nv = nvram(&nv_dir)?;
+        match firmware::clean_up(nv.as_ref(), &paths::sub("firmware")?) {
+            Ok(Some(c)) => eprintln!("BIOS update clean-up: removed {:?}; BootNext cleared: {}{}", c.removed, c.boot_next_cleared, c.waiting.map(|w| format!("; {w}")).unwrap_or_default()),
+            Ok(None) => {}
+            Err(e) => eprintln!("BIOS update clean-up failed: {e:#}"),
+        }
+    }
     let bios = bios_opt.unwrap_or_else(|| if nv_dir.is_some() { cat.bios.clone() } else { system.bios.clone() });
     match cmd.as_str() {
         "info" => {
