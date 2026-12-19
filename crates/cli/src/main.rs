@@ -21,7 +21,7 @@ const HELP: &str = "BiosTuner-cli: the BIOS settings of this PC from Windows (ru
   BiosTuner-cli diff NAME                    what differs between a snapshot and now
   BiosTuner-cli restore NAME [--dry-run]     write the writable settings back to a snapshot's values
   BiosTuner-cli profiles                     list the profiles
-  BiosTuner-cli live                         CPU readings from HWiNFO (shown only)
+  BiosTuner-cli live                         CPU power and clocks from Windows' counters (shown only)
   BiosTuner-cli values                       every setting's value as JSON
   BiosTuner-cli cmo FILE                     what an ASUS .CMO profile would change (nothing is written)
   BiosTuner-cli firmware list                ASUS's BIOS versions for this board
@@ -280,7 +280,11 @@ fn run() -> Result<()> {
             }
         }
         "live" => {
-            println!("{}", serde_json::to_string_pretty(&live::read())?);
+            // The first collection only starts the rate counters; the second gives a one-second average.
+            let mut sm = live::Sampler::new(1)?;
+            sm.next()?;
+            let l = sm.next()?;
+            println!("{}", serde_json::to_string_pretty(&l)?);
         }
         _ => {
             println!("{HELP}");

@@ -26,7 +26,7 @@ const srv = http.createServer((q, r) => {
 
 const nav = async (p, label) => { await p.click(`.side .navbtn:has-text("${label}")`); };
 const views = [
-  ["01-overview", async (p) => { await p.waitForSelector(".bars .barcol"); await p.waitForSelector(".card .note:has-text('Ai Tweaker')"); if (await p.locator("text=ryzen-smu").count()) throw new Error("ryzen-smu still shown"); }],
+  ["01-overview", async (p) => { await p.waitForSelector(".bars .barcol"); await p.waitForSelector(".card .note:has-text('Ai Tweaker')"); await p.waitForSelector(".card:has-text('47.3 W')"); if (await p.locator("text=HWiNFO").count()) throw new Error("HWiNFO still shown"); if (await p.locator("text=ryzen-smu").count()) throw new Error("ryzen-smu still shown"); }],
   ["02-amd-overclocking", async (p) => { await nav(p, "AMD Overclocking"); await p.waitForSelector(".subform"); }],
   ["03-pbo", async (p) => { await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('Precision Boost Overdrive')"); await p.waitForSelector(".setting"); }],
   ["04-per-core-co", async (p) => {
@@ -61,7 +61,7 @@ const views = [
   ["10-ai-tweaker", async (p) => { await nav(p, "Ai Tweaker"); await p.waitForSelector(".banner.info"); }],
   ["11-snapshots", async (p) => { await nav(p, "Snapshots"); await p.waitForSelector(".row"); await p.locator(".row", { hasText: "before applying" }).locator("text=Compare").click(); await p.waitForSelector(".diff .drow"); }],
   ["12-profiles", async (p) => { await nav(p, "Profiles"); await p.waitForSelector(".row:has-text('oc200co')"); }],
-  ["13-settings", async (p) => { await nav(p, "Settings"); await p.waitForSelector(".row:has-text('HWiNFO')"); if (await p.locator("text=ryzen-smu").count()) throw new Error("ryzen-smu still shown"); }],
+  ["13-settings", async (p) => { await nav(p, "Settings"); await p.waitForSelector(".row:has-text('CPU readings')"); if (await p.locator("text=ryzen-smu").count()) throw new Error("ryzen-smu still shown"); }],
   ["14-narrow", async (p) => { await p.setViewportSize({ width: 1080, height: 680 }); await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('Precision Boost Overdrive')"); await p.waitForSelector(".setting"); }],
   ["15-changes-hidden", async (p) => {
     await p.click('.tbtn[aria-label="Hide the changes"]');

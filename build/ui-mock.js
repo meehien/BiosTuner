@@ -1,6 +1,6 @@
 // Stand-in for the Tauri backend so the built UI can be checked in a browser (build/ui-shots.js). The catalogue is
 // the real one of BIOS 1805, the values are this PC's (build/mock-values.json, made with
-// `BiosTuner-cli values --nvram <snapshot>`), live readings look like an idle 9950X3D.
+// `BiosTuner-cli values --nvram <snapshot>`), CPU readings look like this 9950X3D at the desktop.
 let cbs = {}, n = 0;
 const fetchText = (u) => fetch(u).then((r) => r.text());
 let values = null;
@@ -24,7 +24,7 @@ window.__TAURI_INTERNALS__ = {
         bios_matches: window.MOCK_BIOS ? false : true, catalogue_bios: "1805", catalogue_board: "ROG STRIX X870-I GAMING WIFI", data_dir: "D:\\Tools\\BiosTuner\\BiosTunerData", nvram_error: null, unreadable: [], catalogues: ["1805", "1817"], changes_hidden: !!window.MOCK_HIDDEN };
       case "catalog": return fetchText("/catalog.json");
       case "values": if (!values) values = JSON.parse(await fetchText("/mock-values.json")); return values;
-      case "live_now": return { hwinfo_note: "", tctl: 54.3, ppt_w: 42.5, ppt_limit_w: 1000, tdc_pct: 0.8, edc_pct: 2.7, thermal_pct: 49.8, freq_limit_mhz: 5621, core_clock_max_mhz: 5512, vcore: 1.088 };
+      case "live_now": return { note: "", package_w: 47.3, core_w: [1.3, 0.2, 0.1, 0.1, 0.1, 0.1, 0.3, 0.1, 0.9, 3.1, 0.5, 2.0, 4.4, 5.2, 1.5, 0.3], core_mhz: [5303, 3597, 3282, 3671, 3901, 4309, 5466, 2960, 4667, 5417, 4456, 4979, 5661, 5585, 5074, 4578], utility_pct: 4.8, perf_limit_pct: 100, samples: 12 };
       case "apply_changes": {
         window.mockApplied = args.changes;
         for (const c of args.changes) values.numbers[c.id] = c.value;

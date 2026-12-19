@@ -26,6 +26,8 @@ struct AppState {
     data: Result<PathBuf, String>,
     nv: Result<Box<dyn Nvram>, String>,
     settings: Mutex<Settings>,
+    /// The latest CPU readings (Windows' counters, one sample a second, see live.rs).
+    live: std::sync::Arc<Mutex<live::Live>>,
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -103,9 +105,10 @@ fn apply_changes(st: State<'_, AppState>, changes: Vec<Change>) -> Result<apply:
     apply::apply(&st.cat, nv(&st)?, &wmi::AsusWmi, &bios, &changes, &sub(&st, "snapshots")?).map_err(|e| format!("{e:#}"))
 }
 
+/// The latest CPU readings; the page also gets each new sample as the "live" event.
 #[tauri::command]
-fn live_now() -> live::Live {
-    live::read()
+fn live_now(st: State<'_, AppState>) -> live::Live {
+    st.live.lock().unwrap().clone()
 }
 
 #[tauri::command]
@@ -345,8 +348,30 @@ fn main() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(AppState { cat: Catalog::for_bios(&sys::system().bios), data: data.clone(), nv, settings: Mutex::new(settings) })
+        .manage(AppState { cat: Catalog::for_bios(&sys::system().bios), data: data.clone(), nv, settings: Mutex::new(settings), live: Default::default() })
         .setup(move |app| {
+            // CPU readings: Windows collects the counters once a second and signals; each sample goes to the page.
+            {
+                use tauri::{Emitter, Manager};
+                let shared = app.state::<AppState>().live.clone();
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    let fail = |e: anyhow::Error| *shared.lock().unwrap() = live::Live { note: format!("{e:#}"), ..Default::default() };
+                    let mut s = match live::Sampler::new(1) {
+                        Ok(s) => s,
+                        Err(e) => return fail(e),
+                    };
+                    loop {
+                        match s.next() {
+                            Ok(l) => {
+                                *shared.lock().unwrap() = l.clone();
+                                let _ = handle.emit("live", l);
+                            }
+                            Err(e) => return fail(e),
+                        }
+                    }
+                });
+            }
             // Frameless: the title bar is part of the page; with the shadow Windows 11 draws the rounded corners and
             // the border. The web view keeps its profile in BiosTunerData so that nothing goes to %LOCALAPPDATA%.
             let mut b = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))

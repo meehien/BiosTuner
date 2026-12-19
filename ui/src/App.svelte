@@ -1,6 +1,7 @@
 <script>
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import Icon from "./Icon.svelte";
   import Setting from "./Setting.svelte";
@@ -15,8 +16,7 @@
   let info = $state(null);
   let cat = $state(null);
   let values = $state({ numbers: {}, texts: {} });
-  let live = $state(null);
-  let liveBusy = $state(false);
+  let live = $state(null);              // latest CPU sample from Windows' counters (the "live" event, once a second)
   let loadError = $state("");
   let pending = $state({});            // item id -> new value
   let view = $state({ kind: "overview" });
@@ -124,7 +124,6 @@
     if (v.kind === "form") {
       for (const f of crumbs(v.form)) expanded[f] = true;
     }
-    if (v.kind === "overview") refreshLive();
     if (v.kind === "snapshots") loadSnaps();
     if (v.kind === "profiles") loadProfiles();
     document.querySelector("main")?.scrollTo(0, 0);
@@ -147,16 +146,22 @@
   async function reloadValues() {
     try { values = await invoke("values"); } catch (e) { loadError = String(e); }
   }
-  async function refreshLive() {
-    liveBusy = true;
-    try { live = await invoke("live_now"); } catch (e) { live = { hwinfo_note: String(e) }; }
-    liveBusy = false;
-  }
+  const okLive = (l) => l && !l.note && l.samples > 0;
+  const busiest = $derived.by(() => {
+    if (!okLive(live)) return null;
+    let k = -1;
+    live.core_mhz.forEach((m, i) => { if (m != null && (k < 0 || m > live.core_mhz[k])) k = i; });
+    return k < 0 ? null : { core: k, mhz: live.core_mhz[k] };
+  });
+  const coresW = $derived(okLive(live) ? live.core_w.reduce((a, w) => a + (w ?? 0), 0) : null);
   async function loadSnaps() { try { snaps = await invoke("snapshots"); } catch (e) { dialog = { kind: "error", text: String(e) }; } }
   async function loadProfiles() { try { profiles = await invoke("profiles"); } catch (e) { dialog = { kind: "error", text: String(e) }; } }
 
   onMount(() => {
-    load().then(() => { refreshLive(); loadSnaps(); loadProfiles(); });
+    load().then(() => { loadSnaps(); loadProfiles(); });
+    invoke("live_now").then((l) => (live = l)).catch(() => {});
+    let unLive;
+    listen("live", (e) => (live = e.payload)).then((u) => (unLive = u));
     win.isMaximized().then((m) => (maximized = m));
     let un;
     win.onResized(async () => (maximized = await win.isMaximized())).then((u) => (un = u));
@@ -165,7 +170,7 @@
       if (e.key === "Escape" && dialog) dialog = null;
     };
     window.addEventListener("keydown", key);
-    return () => { un?.(); window.removeEventListener("keydown", key); };
+    return () => { un?.(); unLive?.(); window.removeEventListener("keydown", key); };
   });
 
   // ---- changes
@@ -408,7 +413,7 @@
       {:else if view.kind === "overview"}
         <div class="page">
           <div class="pagehead"><div><h1>Overview</h1><div class="sub">{info?.system?.vendor} {info?.system?.board}</div></div>
-            <button class="btn" onclick={refreshLive} disabled={liveBusy}><Icon name="restart" size={14} />{liveBusy ? "Reading…" : "Read the CPU again"}</button></div>
+</div>
           {#if info && !info.bios_matches}
             <div class="banner warn"><Icon name="warn" /><div><b>The installed BIOS is {info.system.bios}; BiosTuner's catalogue is for BIOS {info.catalogue_bios}.</b><div class="muted">Settings are shown but nothing can be written until a catalogue for this BIOS is added.</div></div></div>
           {/if}
@@ -432,16 +437,17 @@
             </section>
 
             <section class="card">
-              <h3><Icon name="thermo" size={14} />CPU now <span class="src">HWiNFO</span></h3>
-              {#if live && !live.hwinfo_note}
-                <div class="big">{live.tctl?.toFixed(1)} °C<span class="small muted">&nbsp;Tctl</span></div>
+              <h3><Icon name="monitor" size={14} />CPU now <span class="src" title="Windows' performance counters: the CPU's RAPL energy counters and the clocks Windows measures; updated every second">Windows</span></h3>
+              {#if okLive(live)}
+                <div class="big">{live.package_w?.toFixed(1)} W<span class="small muted">&nbsp;package</span></div>
                 <div class="kv">
-                  <span>Package power</span><span>{live.ppt_w?.toFixed(1)} W</span>
-                  <span>PPT limit in use</span><span title={live.ppt_limit_w >= 999 ? "The CPU's ceiling: the BIOS limit is unlimited" : ""}>{live.ppt_limit_w >= 999 ? live.ppt_limit_w?.toFixed(0) : live.ppt_limit_w?.toFixed(1)} W</span>
-                  <span>TDC / EDC</span><span>{live.tdc_pct?.toFixed(1)} % / {live.edc_pct?.toFixed(1)} %</span>
-                  <span>Frequency limit</span><span>{live.freq_limit_mhz ? `${(live.freq_limit_mhz / 1000).toFixed(2)} GHz` : "–"}</span>
+                  <span>Cores together</span><span>{coresW?.toFixed(1)} W</span>
+                  <span>Fastest{busiest ? ` (core ${busiest.core})` : ""}</span><span>{busiest ? `${(busiest.mhz / 1000).toFixed(2)} GHz` : "–"}</span>
+                  <span>Load</span><span>{live.utility_pct?.toFixed(1)} %</span>
+                  <span title="Windows' % Performance Limit: below 100 when power, thermal or other limits hold the clocks back">Performance limit</span><span>{live.perf_limit_pct == null ? "–" : live.perf_limit_pct >= 100 ? "none" : `${live.perf_limit_pct.toFixed(0)} %`}</span>
                 </div>
-              {:else}<div class="note">{live?.hwinfo_note ?? "Reading…"}</div>{/if}
+                <div class="note small">No temperature: Windows gives none for this CPU without a driver.</div>
+              {:else}<div class="note">{live?.note || "Reading…"}</div>{/if}
             </section>
 
             <section class="card">
@@ -607,7 +613,7 @@
           <div class="pagehead"><div><h1>Settings</h1><div class="sub">BiosTuner keeps everything in the folder next to the program</div></div></div>
           <div class="list">
             <div class="row"><div class="grow"><div class="t">Data folder</div><div class="s mono">{info?.data_dir}</div></div><button class="btn" onclick={() => invoke("open_folder", { name: "" })}><Icon name="folder" size={14} />Open</button></div>
-            <div class="row"><div class="grow"><div class="t">HWiNFO</div><div class="s">{live?.hwinfo_note || "Shared memory readable: temperatures, power and the PPT limit in use (shown only; BiosTuner changes nothing at runtime)."}</div></div></div>
+            <div class="row"><div class="grow"><div class="t">CPU readings</div><div class="s">{live?.note || "Windows' performance counters, once a second: package and core power (the CPU's RAPL counters), clocks, load. Shown only; BiosTuner changes nothing at runtime."}</div></div></div>
             <div class="row"><div class="grow"><div class="t">Settings catalogue</div><div class="s">BIOS {info?.catalogue_bios} of the {info?.catalogue_board}: {cat.items.length} settings in {cat.forms.length} pages, made from the BIOS image</div></div></div>
           </div>
         </div>
@@ -666,7 +672,7 @@
       {#if cat}<span>{cat.items.filter((i) => i.route !== "readonly").length} of {cat.items.length} settings writable</span>{/if}
     </div>
     <div class="r">
-      {#if live && !live.hwinfo_note}<span>{live.tctl?.toFixed(0)} °C · {live.ppt_w?.toFixed(0)} W</span>{/if}
+      {#if okLive(live)}<span>{live.package_w?.toFixed(0)} W{busiest ? ` · ${(busiest.mhz / 1000).toFixed(2)} GHz` : ""}</span>{/if}
       {#if pendingList.length}<span class="pendc">{pendingList.length} not written</span>{/if}
     </div>
   </footer>

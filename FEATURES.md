@@ -1,5 +1,10 @@
 # BiosTuner features
 
+## 0.3 (#3)
+- The CPU card and the status bar read what Windows itself measures, once a second (no HWiNFO, no driver): package
+  and per-core power from the CPU's RAPL counters (Energy Meter), per-core clocks, load, Windows' performance limit.
+  No temperature and no SMU limits: Windows gives neither without a driver. CLI: `live`.
+
 ## 0.2 (#1)
 - Write sits in the title bar with the number of changes; the changes panel on the right can be hidden (remembered).
 - BIOS update: ASUS's versions for the board, download with progress, checks (ASUS's SHA-256 of the ZIP, AMI signed
