@@ -123,7 +123,7 @@ pub fn check_zip(zip: &[u8], version: &str, expected_sha: &str, board: &str, d: 
     let sha = hex(&sha2::Sha256::digest(zip));
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(zip)).context("ASUS's ZIP")?;
     let name = (0..z.len())
-        .filter_map(|i| z.by_index(i).ok().map(|f| f.name().to_string()))
+        .filter_map(|i| z.by_index(i).ok().and_then(|f| f.name().ok().map(|n| n.to_string())))
         .find(|n| n.to_uppercase().ends_with(".CAP"))
         .context("no .CAP in ASUS's ZIP")?;
     let mut cap = Vec::new();

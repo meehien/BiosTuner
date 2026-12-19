@@ -4,6 +4,8 @@
 - The CPU card and the status bar read what Windows itself measures, once a second (no HWiNFO, no driver): package
   and per-core power from the CPU's RAPL counters (Energy Meter), per-core clocks, load, Windows' performance limit.
   No temperature and no SMU limits: Windows gives neither without a driver. CLI: `live`.
+- zip 9.0.5 for ASUS's BIOS ZIP (#2: the advisories against zip 2.6.1, among them a parser differential that can
+  overwrite files on extraction).
 
 ## 0.2 (#1)
 - Write sits in the title bar with the number of changes; the changes panel on the right can be hidden (remembered).
