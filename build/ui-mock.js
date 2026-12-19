@@ -1,0 +1,42 @@
+// Stand-in for the Tauri backend so the built UI can be checked in a browser (build/ui-shots.js). The catalogue is
+// the real one of BIOS 1805, the values are this PC's (build/mock-values.json, made with
+// `BiosTuner-cli values --nvram <snapshot>`), live readings look like an idle 9950X3D.
+let cbs = {}, n = 0;
+const fetchText = (u) => fetch(u).then((r) => r.text());
+let values = null;
+const snaps = [
+  { name: "2026-12-19_14-05-36", time: 1797689136, bios: "1805", reason: "before applying changes", stores: new Array(31).fill("x") },
+  { name: "2026-12-19_13-12-27", time: 1797685947, bios: "1805", reason: "taken by hand", stores: new Array(31).fill("x") },
+];
+const profiles = [
+  { name: "oc200co", created: 1797600000, bios: "1805", note: "+200, per-core undervolt", values: { "aod/0x9F": 999999999 } },
+  { name: "Stock", created: 1797500000, bios: "1805", note: "", values: { "aod/0x9F": 0 } },
+];
+window.mockApplied = null;
+window.__TAURI_INTERNALS__ = {
+  metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
+  transformCallback: (cb) => { const id = ++n; cbs[id] = cb; return id; },
+  unregisterCallback: () => {},
+  invoke: async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return cmd.includes("is_maximized") ? false : null;
+    switch (cmd) {
+      case "info": return { system: { bios: "1805", bios_date: "09/18/2026", board: "ROG STRIX X870-I GAMING WIFI", vendor: "ASUSTeK COMPUTER INC.", admin: true },
+        bios_matches: window.MOCK_BIOS ? false : true, catalogue_bios: "1805", catalogue_board: "ROG STRIX X870-I GAMING WIFI", data_dir: "D:\\Tools\\BiosTuner\\BiosTunerData", nvram_error: null, unreadable: [], smu_cli: "D:\\Tools\\CoreCycler\\tools\\ryzen-smu-cli\\ryzen-smu-cli.exe" };
+      case "catalog": return fetchText("/catalog.json");
+      case "values": if (!values) values = JSON.parse(await fetchText("/mock-values.json")); return values;
+      case "live_now": return { hwinfo_note: "", tctl: 54.3, ppt_w: 42.5, ppt_limit_w: 1000, tdc_pct: 0.8, edc_pct: 2.7, thermal_pct: 49.8, freq_limit_mhz: 5621, core_clock_max_mhz: 5512, vcore: 1.088, smu_note: "", pbo_scalar: 10,
+        co_offsets: [-30, -30, -30, -30, -26, -26, -26, -26, -25, -15, -30, -15, -5, 0, -20, -26] };
+      case "apply_changes": {
+        window.mockApplied = args.changes;
+        for (const c of args.changes) values.numbers[c.id] = c.value;
+        return { snapshot: "2026-12-19_15-02-11", outcomes: args.changes.map((c) => ({ id: c.id, prompt: c.id, from: 0, to: c.value, ok: true, message: "written" })) };
+      }
+      case "snapshots": return snaps;
+      case "snapshot_diff": return [["aod/0x9F", 400000, 999999999], ["aod/0xA6", 900, 1000], ["aod/0xAF", 1, 0]];
+      case "snapshot_changes": return [{ id: "aod/0x9F", value: 400000 }];
+      case "profiles": return profiles;
+      case "profile_changes": return [{ id: "aod/0x9F", value: 230000 }];
+      default: return null;
+    }
+  },
+};

@@ -1,0 +1,803 @@
+<script>
+  import { onMount } from "svelte";
+  import { invoke } from "@tauri-apps/api/core";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import Icon from "./Icon.svelte";
+  import Setting from "./Setting.svelte";
+  import CoreGrid from "./CoreGrid.svelte";
+  import { visibility, labelOf, promptOf, fmtNum, fmtTime, fmtAgo } from "./lib.js";
+
+  const win = getCurrentWindow();
+  let maximized = $state(false);
+
+  let info = $state(null);
+  let cat = $state(null);
+  let values = $state({ numbers: {}, texts: {} });
+  let live = $state(null);
+  let liveBusy = $state(false);
+  let loadError = $state("");
+  let pending = $state({});            // item id -> new value
+  let view = $state({ kind: "overview" });
+  let query = $state("");
+  let showHidden = $state(false);
+  let filter = $state("all");          // all | changed | pending
+  let expanded = $state({ "aod/0x100": true });
+  let busy = $state("");
+  let report = $state(null);
+  let dialog = $state(null);           // {kind: "apply"|"profile"|"restart"|"error", ...}
+  let snaps = $state([]);
+  let profiles = $state([]);
+  let snapDiff = $state({});           // snapshot name -> [[id, then, now]]
+  let profileName = $state("");
+  let profileNote = $state("");
+  let smuPath = $state("");
+  let searchEl = $state(null);
+
+  // ---- catalogue indexes
+  const byId = $derived(cat ? Object.fromEntries(cat.items.map((i) => [i.id, i])) : {});
+  const forms = $derived(cat ? Object.fromEntries(cat.forms.map((f) => [f.id, f])) : {});
+  const kids = $derived.by(() => {
+    const k = {};
+    for (const f of cat?.forms ?? []) if (f.parent) (k[f.parent] ??= []).push(f.id);
+    return k;
+  });
+  const itemsOf = $derived.by(() => {
+    const m = {};
+    for (const i of cat?.items ?? []) if (i.form) (m[i.form] ??= []).push(i);
+    return m;
+  });
+
+  const getv = (id) => (id in pending ? pending[id] : values.numbers[id]);
+  getv.text = (id) => values.texts[id];
+  const vis = (item) => visibility(item.cond, getv);
+  const formHidden = (fid) => visibility(forms[fid]?.cond ?? [], getv).hidden;
+
+  function subtree(fid, seen = new Set()) {
+    if (seen.has(fid)) return [];
+    seen.add(fid);
+    let out = [fid];
+    for (const k of kids[fid] ?? []) out = out.concat(subtree(k, seen));
+    return out;
+  }
+  function itemsUnder(fid) {
+    return subtree(fid).flatMap((f) => itemsOf[f] ?? []);
+  }
+  function shownItems(fid) {
+    return (itemsOf[fid] ?? []).filter((i) => showHidden || !vis(i).hidden);
+  }
+  function countShown(fid) {
+    return subtree(fid).filter((f) => showHidden || !formHidden(f)).reduce((n, f) => n + shownItems(f).length, 0);
+  }
+  function pendingUnder(fid) {
+    const ids = new Set(itemsUnder(fid).map((i) => i.id));
+    return Object.keys(pending).filter((id) => ids.has(id)).length;
+  }
+  function childForms(fid) {
+    return (kids[fid] ?? []).filter((k) => (showHidden || !formHidden(k)) && countShown(k) > 0);
+  }
+  function crumbs(fid) {
+    const out = [];
+    let f = fid, guard = 0;
+    while (f && forms[f] && guard++ < 20) {
+      out.unshift(f);
+      if (ROOTS.includes(f)) break;
+      f = forms[f].parent;
+    }
+    return out;
+  }
+  function pathText(item) {
+    return crumbs(item.form).map((f) => forms[f]?.title ?? "").join(" › ");
+  }
+
+  // ---- navigation
+  const ROOTS = ["aod/0x100", "setup/0x2715", "setup/0x2718", "setup/0x2716", "setup/0x2719", "setup/0x2714", "cbs/0x7000", "pbs/0xB"];
+  const nav = [
+    { title: "Tune", entries: [
+      { kind: "overview", label: "Overview", icon: "overview" },
+      { form: "aod/0x100", label: "AMD Overclocking", icon: "chip" },
+    ] },
+    { title: "BIOS setup", entries: [
+      { form: "setup/0x2715", label: "Advanced", icon: "advanced" },
+      { form: "setup/0x2718", label: "Boot", icon: "boot" },
+      { form: "setup/0x2716", label: "Monitor", icon: "monitor" },
+      { form: "setup/0x2719", label: "Tool", icon: "tool" },
+    ] },
+    { title: "Read only", note: "change these in the BIOS setup", entries: [
+      { form: "setup/0x2714", label: "Ai Tweaker", icon: "sliders", ro: true },
+      { form: "cbs/0x7000", label: "AMD CBS", icon: "layers", ro: true },
+      { form: "pbs/0xB", label: "AMD PBS", icon: "layers", ro: true },
+    ] },
+    { title: "Manage", entries: [
+      { kind: "profiles", label: "Profiles", icon: "bookmark" },
+      { kind: "snapshots", label: "Snapshots", icon: "history" },
+      { kind: "settings", label: "Settings", icon: "gear" },
+    ] },
+  ];
+
+  function go(v) {
+    view = v;
+    query = "";
+    if (v.kind === "form") {
+      for (const f of crumbs(v.form)) expanded[f] = true;
+    }
+    if (v.kind === "overview") refreshLive();
+    if (v.kind === "snapshots") loadSnaps();
+    if (v.kind === "profiles") loadProfiles();
+    document.querySelector("main")?.scrollTo(0, 0);
+  }
+  const isOn = (e) => (e.kind ? view.kind === e.kind : view.kind === "form" && crumbs(view.form)[0] === e.form);
+
+  // ---- data
+  async function load() {
+    try {
+      const [i, c] = await Promise.all([invoke("info"), invoke("catalog")]);
+      info = i;
+      smuPath = i.smu_cli ?? "";
+      cat = JSON.parse(c);
+      values = await invoke("values");
+      loadError = "";
+    } catch (e) {
+      loadError = String(e);
+    }
+  }
+  async function reloadValues() {
+    try { values = await invoke("values"); } catch (e) { loadError = String(e); }
+  }
+  async function refreshLive() {
+    liveBusy = true;
+    try { live = await invoke("live_now"); } catch (e) { live = { hwinfo_note: String(e), smu_note: String(e), co_offsets: [] }; }
+    liveBusy = false;
+  }
+  async function loadSnaps() { try { snaps = await invoke("snapshots"); } catch (e) { dialog = { kind: "error", text: String(e) }; } }
+  async function loadProfiles() { try { profiles = await invoke("profiles"); } catch (e) { dialog = { kind: "error", text: String(e) }; } }
+
+  onMount(() => {
+    load().then(() => { refreshLive(); loadSnaps(); loadProfiles(); });
+    win.isMaximized().then((m) => (maximized = m));
+    let un;
+    win.onResized(async () => (maximized = await win.isMaximized())).then((u) => (un = u));
+    const key = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") { e.preventDefault(); searchEl?.focus(); }
+      if (e.key === "Escape" && dialog) dialog = null;
+    };
+    window.addEventListener("keydown", key);
+    return () => { un?.(); window.removeEventListener("keydown", key); };
+  });
+
+  // ---- changes
+  function setPending(id, v) {
+    const item = byId[id];
+    const p = { ...pending };
+    // Two questions can share a field (the same option on two pages): keep one pending change per field.
+    for (const k of Object.keys(p)) {
+      const o = byId[k];
+      if (k !== id && o.store === item.store && o.offset === item.offset) delete p[k];
+    }
+    if (v === undefined || v === values.numbers[id]) delete p[id];
+    else p[id] = v;
+    pending = p;
+    report = null;
+  }
+  const pendingList = $derived(Object.entries(pending).map(([id, v]) => ({ item: byId[id], to: v, from: values.numbers[id] })).filter((x) => x.item));
+
+  async function doApply() {
+    dialog = null;
+    busy = "Writing settings…";
+    try {
+      const changes = pendingList.map((p) => ({ id: p.item.id, value: p.to }));
+      report = await invoke("apply_changes", { changes });
+      const ok = new Set(report.outcomes.filter((o) => o.ok).map((o) => o.id));
+      pending = Object.fromEntries(Object.entries(pending).filter(([id]) => !ok.has(id)));
+      await reloadValues();
+    } catch (e) {
+      report = { error: String(e), outcomes: [] };
+    }
+    busy = "";
+  }
+  async function toPending(cmd, args, what) {
+    try {
+      const changes = await invoke(cmd, args);
+      const p = { ...pending };
+      for (const c of changes) p[c.id] = c.value;
+      pending = p;
+      report = null;
+      if (!changes.length) dialog = { kind: "error", title: "Nothing to change", text: `The current settings already match ${what}.` };
+    } catch (e) { dialog = { kind: "error", text: String(e) }; }
+  }
+  async function saveProfile() {
+    try {
+      await invoke("profile_save", { name: profileName, note: profileNote, changes: pendingList.map((p) => ({ id: p.item.id, value: p.to })) });
+      dialog = null;
+      profileName = profileNote = "";
+      loadProfiles();
+    } catch (e) { dialog = { kind: "error", text: String(e) }; }
+  }
+  function fillFromLive(perCore) {
+    const signs = perCore.filter((i) => i.id.includes("-sign-")), mags = perCore.filter((i) => i.id.includes("-magnitude-"));
+    live.co_offsets.forEach((v, k) => {
+      if (!signs[k] || !mags[k]) return;
+      setPending(signs[k].id, v < 0 ? 1 : 0);
+      setPending(mags[k].id, Math.abs(v));
+    });
+    const mode = (cat?.items ?? []).find((i) => i.store === "AodSetupRpl" && i.prompt === "Curve Optimizer");
+    if (mode && getv(mode.id) !== 2) setPending(mode.id, 2);
+  }
+  async function takeSnap() {
+    try { await invoke("snapshot_take", { reason: "taken by hand" }); loadSnaps(); } catch (e) { dialog = { kind: "error", text: String(e) }; }
+  }
+  async function compareSnap(name) {
+    if (snapDiff[name]) { const d = { ...snapDiff }; delete d[name]; snapDiff = d; return; }
+    try { snapDiff = { ...snapDiff, [name]: await invoke("snapshot_diff", { name }) }; } catch (e) { dialog = { kind: "error", text: String(e) }; }
+  }
+
+  // ---- overview facts (AMD Overclocking)
+  function aod(prompt) {
+    return (cat?.items ?? []).find((i) => i.store === "AodSetupRpl" && i.prompt === prompt && !vis(i).hidden) ?? (cat?.items ?? []).find((i) => i.store === "AodSetupRpl" && i.prompt === prompt);
+  }
+  function fact(prompt) {
+    const it = aod(prompt);
+    return it ? { item: it, text: labelOf(it, getv(it.id)), pend: it.id in pending } : { text: "–" };
+  }
+  const coMax = $derived(Math.max(30, ...(live?.co_offsets ?? []).map((v) => Math.abs(v))));
+
+  // ---- search
+  const results = $derived.by(() => {
+    const q = query.trim().toLowerCase();
+    if (!cat || q.length < 2) return [];
+    return cat.items
+      .filter((i) => (showHidden || !vis(i).hidden) && (i.prompt.toLowerCase().includes(q) || (i.help ?? "").toLowerCase().includes(q)))
+      .sort((a, b) => (a.route === "readonly") - (b.route === "readonly") || a.prompt.toLowerCase().indexOf(q) - b.prompt.toLowerCase().indexOf(q))
+      .slice(0, 200);
+  });
+
+  function rowsOf(fid) {
+    return shownItems(fid).filter((i) => filter === "all" || (filter === "pending" ? i.id in pending : i.default != null && getv(i.id) !== undefined && getv(i.id) !== i.default));
+  }
+  const writableRoutes = $derived(info ? [["AMD Overclocking", "direct", !info.nvram_error], ["Setup options", "ASUS WMI", !info.nvram_error]] : []);
+  function biosDate(d) {
+    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(d ?? "");
+    return m ? new Date(Number(m[3]), Number(m[1]) - 1, Number(m[2])).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : d ?? "";
+  }
+</script>
+
+<div class="frame">
+  <header class="titlebar" data-tauri-drag-region>
+    <div class="app" data-tauri-drag-region>
+      <img src="/logo.svg" width="16" height="16" alt="" />
+      <span data-tauri-drag-region>BiosTuner</span>
+    </div>
+    <div class="center" data-tauri-drag-region>
+      <label class="search">
+        <Icon name="search" size={14} />
+        <input bind:this={searchEl} bind:value={query} placeholder="Search settings" spellcheck="false" />
+        {#if query}<button class="clear" aria-label="Clear the search" onclick={() => (query = "")}><Icon name="x" size={12} /></button>{:else}<span class="kbd">Ctrl F</span>{/if}
+      </label>
+    </div>
+    <div class="caps">
+      <button aria-label="Minimise" onclick={() => win.minimize()}><Icon name="min" /></button>
+      <button aria-label={maximized ? "Restore" : "Maximise"} onclick={() => win.toggleMaximize()}><Icon name={maximized ? "restore" : "max"} /></button>
+      <button aria-label="Close" class="close" onclick={() => win.close()}><Icon name="close" /></button>
+    </div>
+  </header>
+
+  <div class="body">
+    <!-- Sidebar: the BIOS's menus -->
+    <aside class="side">
+      {#each nav as sec}
+        <div class="sechead">{sec.title}</div>
+        {#each sec.entries as e}
+          {@const open = e.form && expanded[e.form]}
+          <div class="navrow" class:on={isOn(e)}>
+            <button class="navbtn" onclick={() => go(e.kind ? { kind: e.kind } : { kind: "form", form: e.form })}>
+              <Icon name={e.icon} size={16} />
+              <span class="lbl" title={e.label}>{e.label}</span>
+              {#if e.ro}<span class="ro" title="Shown only"><Icon name="lock" size={12} /></span>{/if}
+              {#if e.form && cat && pendingUnder(e.form)}<b class="n">{pendingUnder(e.form)}</b>{/if}
+              {#if e.kind === "overview" && pendingList.length}<b class="n">{pendingList.length}</b>{/if}
+            </button>
+            {#if e.form && cat && childForms(e.form).length}
+              <button class="twist" class:open aria-label={open ? "Collapse" : "Expand"} onclick={() => (expanded[e.form] = !open)}><Icon name="chevron" size={12} /></button>
+            {/if}
+          </div>
+          {#if open && cat}
+            {#snippet branch(fid, depth)}
+              {#each childForms(fid) as k}
+                {@const kopen = expanded[k]}
+                <div class="navrow sub" class:on={view.kind === "form" && view.form === k} class:inpath={view.kind === "form" && view.form !== k && crumbs(view.form).includes(k)} style="--d:{depth}">
+                  <button class="navbtn" onclick={() => go({ kind: "form", form: k })}>
+                    <span class="lbl" title={forms[k].title}>{forms[k].title}</span>
+                    {#if pendingUnder(k)}<b class="n">{pendingUnder(k)}</b>{/if}
+                  </button>
+                  {#if childForms(k).length && depth < 3}
+                    <button class="twist" class:open={kopen} aria-label={kopen ? "Collapse" : "Expand"} onclick={() => (expanded[k] = !kopen)}><Icon name="chevron" size={12} /></button>
+                  {/if}
+                </div>
+                {#if kopen && depth < 3}{@render branch(k, depth + 1)}{/if}
+              {/each}
+            {/snippet}
+            {@render branch(e.form, 1)}
+          {/if}
+        {/each}
+      {/each}
+    </aside>
+
+    <!-- Content -->
+    <main>
+      {#if loadError}
+        <div class="banner bad"><Icon name="warn" /><div><b>BiosTuner could not read the BIOS settings.</b><div class="muted">{loadError}</div></div></div>
+      {:else if !cat}
+        <div class="loading muted">Reading the BIOS settings…</div>
+      {:else if query.trim().length >= 2}
+        <div class="page">
+          <div class="pagehead"><div><h1>Search</h1><div class="sub">{results.length}{results.length === 200 ? "+" : ""} settings match “{query.trim()}”</div></div>
+            <label class="toggle"><input type="checkbox" bind:checked={showHidden} /><span>Include hidden settings</span></label></div>
+          {#if results.length}
+            <div class="list">
+              {#each results as it (it.id)}
+                <Setting item={it} value={values.numbers[it.id]} pending={pending[it.id]} get={getv} greyed={vis(it).greyed} onchange={setPending} query={query.trim()} path={pathText(it)} onpath={() => go({ kind: "form", form: it.form })} />
+              {/each}
+            </div>
+          {:else}<div class="emptybox">No setting matches.</div>{/if}
+        </div>
+
+      {:else if view.kind === "overview"}
+        <div class="page">
+          <div class="pagehead"><div><h1>Overview</h1><div class="sub">{info?.system?.vendor} {info?.system?.board}</div></div>
+            <button class="btn" onclick={refreshLive} disabled={liveBusy}><Icon name="restart" size={14} />{liveBusy ? "Reading…" : "Read the CPU again"}</button></div>
+          {#if info && !info.bios_matches}
+            <div class="banner warn"><Icon name="warn" /><div><b>The installed BIOS is {info.system.bios}; BiosTuner's catalogue is for BIOS {info.catalogue_bios}.</b><div class="muted">Settings are shown but nothing can be written until a catalogue for this BIOS is added.</div></div></div>
+          {/if}
+          {#if info?.nvram_error}
+            <div class="banner bad"><Icon name="warn" /><div><b>No access to the firmware.</b><div class="muted">{info.nvram_error}</div></div></div>
+          {/if}
+          <div class="grid">
+            <section class="card">
+              <h3><Icon name="chip" size={14} />BIOS</h3>
+              <div class="big">{info?.system?.bios ?? "–"}<span class="small muted">&nbsp;{biosDate(info?.system?.bios_date)}</span></div>
+              <div class="kv">
+                {#each writableRoutes as [what, how, ok]}
+                  <span>{what}</span><span class:okc={ok} title={ok ? `Written ${how === "direct" ? "directly into NVRAM" : "through ASUS's WMI interface"}` : "The firmware cannot be reached"}>{ok ? how : "not reachable"}</span>
+                {/each}
+                <span>Ai Tweaker, CBS, PBS</span><span class="muted">shown only</span>
+              </div>
+              <div class="chips">
+                {#if info?.bios_matches}<span class="chip ok"><Icon name="check" size={11} />catalogue matches</span>{/if}
+                {#if info?.system?.admin}<span class="chip info">administrator</span>{/if}
+              </div>
+            </section>
+
+            <section class="card">
+              <h3><Icon name="thermo" size={14} />CPU now <span class="src">HWiNFO</span></h3>
+              {#if live && !live.hwinfo_note}
+                <div class="big">{live.tctl?.toFixed(1)} °C<span class="small muted">&nbsp;Tctl</span></div>
+                <div class="kv">
+                  <span>Package power</span><span>{live.ppt_w?.toFixed(1)} W</span>
+                  <span>PPT limit in use</span><span title={live.ppt_limit_w >= 999 ? "The CPU's ceiling: the BIOS limit is unlimited" : ""}>{live.ppt_limit_w >= 999 ? live.ppt_limit_w?.toFixed(0) : live.ppt_limit_w?.toFixed(1)} W</span>
+                  <span>TDC / EDC</span><span>{live.tdc_pct?.toFixed(1)} % / {live.edc_pct?.toFixed(1)} %</span>
+                  <span>Frequency limit</span><span>{live.freq_limit_mhz ? `${(live.freq_limit_mhz / 1000).toFixed(2)} GHz` : "–"}</span>
+                </div>
+              {:else}<div class="note">{live?.hwinfo_note ?? "Reading…"}</div>{/if}
+            </section>
+
+            <section class="card">
+              <h3 title="Precision Boost Overdrive"><Icon name="bolt" size={14} />PBO <button class="link" onclick={() => go({ kind: "form", form: "aod/0x104" })}>Open</button></h3>
+              {#if true}{@const pbo = fact("Precision Boost Overdrive")}
+                <div class="big" class:pend={pbo.pend}>{pbo.text}</div>
+              {/if}
+              <div class="kv">
+                {#each [["PPT Limit [mW]", "PPT"], ["TDC Limit [mA]", "TDC"], ["EDC Limit [mA]", "EDC"], ["Precision Boost Overdrive Scalar", "Scalar"], ["Max CPU Boost Clock Override(+)", "Boost override"], ["Platform Thermal Throttle Limit", "Thermal limit"]] as [p, l]}
+                  {@const f = fact(p)}
+                  <span>{l}</span><span class:pend={f.pend}>{l === "Thermal limit" && getv(aod("Platform Thermal Throttle Ctrl")?.id) === 0 ? "Auto" : f.text}{l === "Boost override" && f.item ? " MHz" : ""}{l === "Thermal limit" && getv(aod("Platform Thermal Throttle Ctrl")?.id) === 1 ? " °C" : ""}{l === "Scalar" && live?.pbo_scalar ? ` · CPU ${live.pbo_scalar}X` : ""}</span>
+                {/each}
+              </div>
+            </section>
+
+            <section class="card span2">
+              <h3><Icon name="sliders" size={14} />Curve Optimizer <span class="src">ryzen-smu-cli</span> <button class="link" onclick={() => go({ kind: "form", form: fact("Curve Optimizer").item?.form ?? "aod/0x104" })}>Open</button></h3>
+              {#if live?.co_offsets?.length}
+                <div class="bars">
+                  {#each live.co_offsets as v, i}
+                    <div class="barcol" title="Core {i}: {v}">
+                      <div class="bartrack"><i class:neg={v < 0} style="height:{(Math.abs(v) / coMax) * 50}%; {v < 0 ? 'top:50%' : 'bottom:50%'}"></i><span class="zero"></span></div>
+                      <span class="bv mono">{v > 0 ? `+${v}` : v}</span>
+                      <span class="bi">{i}</span>
+                    </div>
+                  {/each}
+                </div>
+                {@const mode = fact("Curve Optimizer")}
+                <div class="note">In use now, per core. AMD Overclocking’s Curve Optimizer is <b class:pend={mode.pend}>{mode.text}</b>{mode.item && getv(mode.item.id) === 0 ? ", so the Ai Tweaker values apply." : ": it overrides Ai Tweaker’s values at the next restart."}</div>
+              {:else}<div class="note">{live?.smu_note || "Reading…"}</div>{/if}
+            </section>
+
+            <section class="card">
+              <h3><Icon name="memory" size={14} />Memory <button class="link" onclick={() => go({ kind: "form", form: "aod/0x103" })}>Open</button></h3>
+              {#if true}{@const sp = fact("Memory Target Speed")}<div class="big" class:pend={sp.pend}>{sp.text}</div>{/if}
+              <div class="kv">
+                {#each [["Infinity Fabric Frequency and Dividers", "FCLK"], ["UCLK DIV1 MODE", "UCLK"], ["DIMM VDD Adjust", "VDD (mV)"], ["DIMM VDDQ Adjust", "VDDQ (mV)"]] as [p, l]}
+                  {@const f = fact(p)}<span>{l}</span><span class:pend={f.pend}>{f.text}</span>
+                {/each}
+                <span>Timings</span><span class="mono">{["Tcl", "Trcd Rd", "Trp", "Tras"].map((p) => fact(p).text).join("-")}</span>
+              </div>
+            </section>
+            <section class="card">
+              <h3><Icon name="history" size={14} />Snapshots <button class="link" onclick={() => go({ kind: "snapshots" })}>Open</button></h3>
+              {#if snaps.length}
+                <div class="big">{fmtAgo(snaps[0].time)}</div>
+                <div class="kv"><span>Last</span><span>{fmtTime(snaps[0].time)}</span><span>Why</span><span>{snaps[0].reason}</span><span>Kept</span><span>{snaps.length}</span></div>
+              {:else}<div class="note">None yet. One is taken before every write.</div>{/if}
+            </section>
+            <section class="card span2">
+              <h3><Icon name="bookmark" size={14} />Profiles <button class="link" onclick={() => go({ kind: "profiles" })}>Open</button></h3>
+              {#if profiles.length}
+                <div class="plist">{#each profiles.slice(0, 4) as p}<button class="pitem" onclick={() => toPending("profile_changes", { name: p.name }, `“${p.name}”`)} title="Load: lists what differs as changes"><span class="grow">{p.name}</span><span class="muted small">{Object.keys(p.values).length} setting{Object.keys(p.values).length === 1 ? "" : "s"}</span></button>{/each}</div>
+              {:else}<div class="note">No profiles yet. Save the current settings as one to come back to them.</div>{/if}
+            </section>
+          </div>
+        </div>
+
+      {:else if view.kind === "form"}
+        {@const fid = view.form}
+        {@const root = crumbs(fid)[0]}
+        {@const ro = ["setup/0x2714", "cbs/0x7000", "pbs/0xB"].includes(root)}
+        {@const perCore = (itemsOf[fid] ?? []).filter((i) => i.id.startsWith("aod/percore-"))}
+        <div class="page">
+          <nav class="crumbs">
+            {#each crumbs(fid) as c, k}
+              {#if k}<Icon name="chevron" size={10} />{/if}
+              <button class:last={c === fid} onclick={() => go({ kind: "form", form: c })}>{forms[c].title}</button>
+            {/each}
+          </nav>
+          <div class="pagehead">
+            <div><h1>{forms[fid].title}</h1>
+              <div class="sub">{countShown(fid)} settings{#if ro}&nbsp;· shown only: Windows cannot change this part of the BIOS{/if}</div></div>
+            <div class="tools">
+              <div class="seg small" role="radiogroup" aria-label="Show">
+                {#each [["all", "All"], ["changed", "Not default"], ["pending", "Changing"]] as [k, l]}
+                  <button role="radio" aria-checked={filter === k} class:on={filter === k} onclick={() => (filter = k)}>{l}</button>
+                {/each}
+              </div>
+              <label class="toggle"><input type="checkbox" bind:checked={showHidden} /><span>Hidden settings</span></label>
+            </div>
+          </div>
+          {#if ro}<div class="banner info"><Icon name="lock" /><div>The firmware locks these settings while Windows runs. {#if root === "setup/0x2714"}Many of them have a copy in <button class="link" onclick={() => go({ kind: "form", form: "aod/0x100" })}>AMD Overclocking</button>, which wins when it is set.{/if}</div></div>{/if}
+          {#if childForms(fid).length}
+            <div class="subforms">
+              {#each childForms(fid) as k}
+                <button class="subform" onclick={() => go({ kind: "form", form: k })}>
+                  <Icon name="folder" size={16} />
+                  <span class="grow"><span class="t">{forms[k].title}</span><span class="s">{countShown(k)} settings{#if pendingUnder(k)} · <span class="pendc">{pendingUnder(k)} changing</span>{/if}</span></span>
+                  <Icon name="chevron" size={12} />
+                </button>
+              {/each}
+            </div>
+          {/if}
+          {#if perCore.length && (showHidden || perCore.some((i) => !vis(i).hidden))}
+            <div class="sect"><h2>Per core</h2><span class="muted small grow">Negative lowers the voltage curve (undervolt). Used when Curve Optimizer is Per Core.</span>
+              {#if live?.co_offsets?.length}<button class="btn small" title="Put the offsets the CPU uses now (from Ai Tweaker) into AMD Overclocking's per-core values" onclick={() => fillFromLive(perCore)}>Fill with the values in use</button>{/if}</div>
+            <CoreGrid signs={perCore.filter((i) => i.id.includes("-sign-"))} mags={perCore.filter((i) => i.id.includes("-magnitude-"))} values={values.numbers} {pending} live={live?.co_offsets ?? []} onchange={setPending} />
+            <div class="sect"><h2>Settings</h2></div>
+          {/if}
+          {#if rowsOf(fid).filter((i) => !i.id.startsWith("aod/percore-")).length}
+            <div class="list">
+              {#each rowsOf(fid).filter((i) => !i.id.startsWith("aod/percore-")) as it (it.id)}
+                <Setting item={it} value={values.numbers[it.id]} pending={pending[it.id]} get={getv} greyed={vis(it).greyed} onchange={setPending} />
+              {/each}
+            </div>
+          {:else if !childForms(fid).length || filter !== "all"}
+            <div class="emptybox">{filter === "all" ? "No settings on this page." : filter === "pending" ? "No changes on this page." : "Everything on this page is at its BIOS default."}</div>
+          {/if}
+        </div>
+
+      {:else if view.kind === "profiles"}
+        <div class="page">
+          <div class="pagehead"><div><h1>Profiles</h1><div class="sub">Named sets of the settings Windows can change, kept in BiosTunerData</div></div>
+            <button class="btn primary" onclick={() => (dialog = { kind: "profile" })}><Icon name="plus" size={14} />Save current settings…</button></div>
+          {#if profiles.length}
+            <div class="list">
+              {#each profiles as p (p.name)}
+                <div class="row">
+                  <span class="rowicon"><Icon name="bookmark" /></span>
+                  <div class="grow"><div class="t">{p.name}</div><div class="s">{Object.keys(p.values).length} setting{Object.keys(p.values).length === 1 ? "" : "s"} · BIOS {p.bios} · {fmtTime(p.created)}{p.note ? ` · ${p.note}` : ""}</div></div>
+                  <button class="btn" onclick={() => toPending("profile_changes", { name: p.name }, `“${p.name}”`)}>Load</button>
+                  <button class="iconbtn" title="Delete" aria-label="Delete {p.name}" onclick={() => (dialog = { kind: "delprofile", name: p.name })}><Icon name="trash" size={14} /></button>
+                </div>
+              {/each}
+            </div>
+          {:else}<div class="emptybox">No profiles yet. A profile keeps the values of every setting Windows can change (AMD Overclocking and the Setup options), including changes not written yet. Loading one lists what differs as changes.</div>{/if}
+        </div>
+
+      {:else if view.kind === "snapshots"}
+        <div class="page">
+          <div class="pagehead"><div><h1>Snapshots</h1><div class="sub">Every settings store, saved before each write and on request</div></div>
+            <button class="btn" onclick={takeSnap}><Icon name="plus" size={14} />Take a snapshot</button></div>
+          {#if snaps.length}
+            <div class="list">
+              {#each snaps as s (s.name)}
+                <div class="row">
+                  <span class="rowicon"><Icon name="history" /></span>
+                  <div class="grow"><div class="t">{fmtTime(s.time)} <span class="muted small">{fmtAgo(s.time)}</span></div><div class="s">{s.reason} · BIOS {s.bios} · {s.stores.length} stores</div></div>
+                  <button class="btn" onclick={() => compareSnap(s.name)}><Icon name="compare" size={14} />{snapDiff[s.name] ? "Hide" : "Compare"}</button>
+                  <button class="btn" onclick={() => toPending("snapshot_changes", { name: s.name }, "this snapshot")}>Go back to it</button>
+                  <button class="iconbtn" title="Delete" aria-label="Delete snapshot" onclick={() => (dialog = { kind: "delsnap", name: s.name })}><Icon name="trash" size={14} /></button>
+                </div>
+                {#if snapDiff[s.name]}
+                  <div class="diff">
+                    {#if snapDiff[s.name].length === 0}<div class="muted">The same as now.</div>{/if}
+                    {#each snapDiff[s.name].slice(0, 100) as [id, a, b]}
+                      {@const it = byId[id]}
+                      {#if it}<div class="drow"><span class="grow">{promptOf(it)} <span class="muted small">{pathText(it)}</span></span><span class="mono">{labelOf(it, a)}</span><Icon name="chevron" size={10} /><span class="mono">{labelOf(it, b)}</span>{#if it.route === "readonly"}<span class="lockicon"><Icon name="lock" size={11} /></span>{/if}</div>{/if}
+                    {/each}
+                  </div>
+                {/if}
+              {/each}
+            </div>
+          {:else}<div class="emptybox">No snapshots yet. One is taken before every write.</div>{/if}
+        </div>
+
+      {:else if view.kind === "settings"}
+        <div class="page">
+          <div class="pagehead"><div><h1>Settings</h1><div class="sub">BiosTuner keeps everything in the folder next to the program</div></div></div>
+          <div class="list">
+            <div class="row"><div class="grow"><div class="t">Data folder</div><div class="s mono">{info?.data_dir}</div></div><button class="btn" onclick={() => invoke("open_folder", { name: "" })}><Icon name="folder" size={14} />Open</button></div>
+            <div class="row"><div class="grow"><div class="t">ryzen-smu-cli</div><div class="s">Reads the Curve Optimizer offsets and the PBO scalar the CPU uses (CoreCycler’s tools folder)</div>
+              <input class="input mono wide" bind:value={smuPath} spellcheck="false" /></div><button class="btn" onclick={() => invoke("set_smu_cli", { path: smuPath }).then(refreshLive)}>Save</button></div>
+            <div class="row"><div class="grow"><div class="t">HWiNFO</div><div class="s">{live?.hwinfo_note || "Shared memory readable: temperatures, power and the PPT limit in use."}</div></div></div>
+            <div class="row"><div class="grow"><div class="t">Settings catalogue</div><div class="s">BIOS {info?.catalogue_bios} of the {info?.catalogue_board}: {cat.items.length} settings in {cat.forms.length} pages, made from the BIOS image</div></div></div>
+          </div>
+        </div>
+      {/if}
+    </main>
+
+    <!-- Changes -->
+    <aside class="changes">
+      <div class="chead"><h2>Changes</h2>{#if pendingList.length}<b class="n">{pendingList.length}</b>{/if}</div>
+      {#if report?.error}
+        <div class="result bad"><Icon name="warn" /><div><b>Nothing was written.</b><div>{report.error}</div></div></div>
+      {:else if report}
+        {@const bad = report.outcomes.filter((o) => !o.ok)}
+        <div class="result" class:bad={bad.length}>
+          <Icon name={bad.length ? "warn" : "check"} />
+          <div><b>{bad.length ? `${bad.length} of ${report.outcomes.length} settings not written` : `${report.outcomes.length} setting${report.outcomes.length > 1 ? "s" : ""} written`}</b>
+            <div>{bad.length ? "The others are in place." : "They take effect at the next restart."} Snapshot {report.snapshot}.</div></div>
+        </div>
+        {#each bad as o}<div class="cerr"><b>{o.prompt}</b>: {o.message}</div>{/each}
+        {#if report.outcomes.some((o) => o.ok)}
+          <div class="restart">
+            <button class="btn primary" onclick={() => (dialog = { kind: "restart", fw: false })}><Icon name="restart" size={14} />Restart now</button>
+            <button class="btn" onclick={() => (dialog = { kind: "restart", fw: true })}>Restart into BIOS</button>
+          </div>
+        {/if}
+      {/if}
+      <div class="clist">
+        {#each pendingList as p (p.item.id)}
+          <div class="crow">
+            <div class="grow">
+              <button class="t link2" onclick={() => go({ kind: "form", form: p.item.form })}>{promptOf(p.item)}</button>
+              <div class="s">{pathText(p.item)}</div>
+              <div class="fromto"><span class="mono from">{labelOf(p.item, p.from)}</span><Icon name="chevron" size={10} /><span class="mono to">{labelOf(p.item, p.to)}</span></div>
+            </div>
+            <button class="iconbtn" aria-label="Drop this change" title="Drop this change" onclick={() => setPending(p.item.id, undefined)}><Icon name="x" size={14} /></button>
+          </div>
+        {:else}
+          {#if !report}<div class="cempty"><Icon name="sliders" size={28} /><p>Changed settings collect here.</p><p class="muted small">They are written together, after a snapshot of every store, and take effect at the next restart.</p></div>{/if}
+        {/each}
+      </div>
+      <div class="cfoot">
+        <button class="btn ghost" disabled={!pendingList.length} onclick={() => { pending = {}; report = null; }}>Discard</button>
+        <button class="btn primary grow" disabled={!pendingList.length || !!busy || !info?.bios_matches || !!info?.nvram_error} onclick={() => (dialog = { kind: "apply" })}>
+          {busy || (pendingList.length ? `Write ${pendingList.length} setting${pendingList.length > 1 ? "s" : ""}` : "Write")}
+        </button>
+      </div>
+    </aside>
+  </div>
+
+  <footer class="status">
+    <div class="l">
+      <span class="acc" class:idle={!info?.bios_matches}>BIOS {info?.system?.bios ?? "…"}</span>
+      {#if info}<span>{info.bios_matches ? "catalogue matches" : `catalogue is for ${info.catalogue_bios}`}</span>{/if}
+      {#if cat}<span>{cat.items.filter((i) => i.route !== "readonly").length} of {cat.items.length} settings writable</span>{/if}
+    </div>
+    <div class="r">
+      {#if live && !live.hwinfo_note}<span>{live.tctl?.toFixed(0)} °C · {live.ppt_w?.toFixed(0)} W</span>{/if}
+      {#if pendingList.length}<span class="pendc">{pendingList.length} not written</span>{/if}
+    </div>
+  </footer>
+
+  {#if dialog}
+    <div class="scrim" role="presentation" onclick={(e) => { if (e.target === e.currentTarget) dialog = null; }}>
+      <div class="dialog" role="dialog" aria-modal="true">
+        {#if dialog.kind === "apply"}
+          <h3>Write {pendingList.length} setting{pendingList.length > 1 ? "s" : ""}?</h3>
+          <p>A snapshot of every settings store is taken first. AMD Overclocking settings are written directly, Setup options through ASUS’s WMI interface; each is read back. They take effect at the next restart.</p>
+          <div class="dlglist">{#each pendingList.slice(0, 8) as p}<div><span class="grow">{promptOf(p.item)}</span><span class="mono">{labelOf(p.item, p.from)} → {labelOf(p.item, p.to)}</span></div>{/each}{#if pendingList.length > 8}<div class="muted">and {pendingList.length - 8} more</div>{/if}</div>
+          <div class="actions"><button class="btn" onclick={() => (dialog = null)}>Cancel</button><button class="btn primary" onclick={doApply}>Write</button></div>
+        {:else if dialog.kind === "restart"}
+          <h3>{dialog.fw ? "Restart into the BIOS setup?" : "Restart now?"}</h3>
+          <p>Windows restarts at once; unsaved work in other programs is lost.{dialog.fw ? " The PC starts in the BIOS setup screen." : ""}</p>
+          <div class="actions"><button class="btn" onclick={() => (dialog = null)}>Cancel</button><button class="btn primary" onclick={() => invoke("restart", { firmware: dialog.fw }).catch((e) => (dialog = { kind: "error", text: String(e) }))}>Restart</button></div>
+        {:else if dialog.kind === "profile"}
+          <h3>Save as a profile</h3>
+          <p>The current value of every setting Windows can change{pendingList.length ? `, with the ${pendingList.length} changes not written yet` : ""}.</p>
+          <input class="input dlginput" placeholder="Name" bind:value={profileName} />
+          <input class="input dlginput" placeholder="Note (optional)" bind:value={profileNote} />
+          <div class="actions"><button class="btn" onclick={() => (dialog = null)}>Cancel</button><button class="btn primary" disabled={!profileName.trim()} onclick={saveProfile}>Save</button></div>
+        {:else if dialog.kind === "delprofile" || dialog.kind === "delsnap"}
+          <h3>Delete {dialog.kind === "delsnap" ? "this snapshot" : `“${dialog.name}”`}?</h3>
+          <p>It is removed from BiosTunerData. The BIOS settings do not change.</p>
+          <div class="actions"><button class="btn" onclick={() => (dialog = null)}>Cancel</button>
+            <button class="btn danger" onclick={() => { const d = dialog; dialog = null; invoke(d.kind === "delsnap" ? "snapshot_delete" : "profile_delete", { name: d.name }).then(d.kind === "delsnap" ? loadSnaps : loadProfiles).catch((e) => (dialog = { kind: "error", text: String(e) })); }}>Delete</button></div>
+        {:else}
+          <h3>{dialog.title ?? "Something went wrong"}</h3>
+          <p class="seltext">{dialog.text}</p>
+          <div class="actions"><button class="btn primary" onclick={() => (dialog = null)}>OK</button></div>
+        {/if}
+      </div>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .frame { height: 100%; display: flex; flex-direction: column; }
+  .titlebar { height: 32px; flex: none; display: grid; grid-template-columns: 1fr minmax(0, 520px) 1fr; align-items: center; background: var(--title); border-bottom: 1px solid var(--line); }
+  .titlebar .app { display: flex; align-items: center; gap: 8px; padding: 0 10px; color: var(--strong); font-size: 12px; white-space: nowrap; }
+  .center { display: flex; justify-content: center; min-width: 0; }
+  .search { display: flex; align-items: center; gap: 6px; width: 100%; height: 24px; padding: 0 6px 0 8px; border: 1px solid var(--line-2); border-radius: 6px; background: #222; color: var(--muted); }
+  .search:focus-within { border-color: var(--accent); background: var(--bg); }
+  .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--strong); font-size: 12px; }
+  .search input::placeholder { color: var(--muted); }
+  .kbd { font-size: 10px; color: var(--faint); border: 1px solid var(--line-2); border-radius: 3px; padding: 0 4px; }
+  .clear { border: 0; background: transparent; color: var(--muted); display: grid; place-items: center; width: 18px; height: 18px; border-radius: 3px; cursor: pointer; padding: 0; }
+  .clear:hover { background: var(--hover); color: var(--text); }
+  .caps { display: flex; height: 32px; justify-self: end; }
+  .caps button { width: 46px; border: 0; background: transparent; display: grid; place-items: center; cursor: default; }
+  .caps button:hover { background: #2d2d2d; }
+  .caps button.close:hover { background: #c42b1c; color: #fff; }
+
+  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 256px minmax(0, 1fr) 320px; }
+
+  .side { background: var(--side); border-right: 1px solid var(--line); overflow-y: auto; padding: 8px 8px 16px; }
+  .sechead { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; padding: 14px 8px 6px; }
+  .sechead:first-child { padding-top: 6px; }
+  .navrow { display: flex; align-items: center; border-radius: 4px; position: relative; }
+  .navrow:hover { background: var(--hover); }
+  .navrow.on { background: var(--accent-bg); }
+  .navrow.on::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 2px; border-radius: 1px; background: var(--accent-2); }
+  .navbtn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 8px; border: 0; background: transparent; color: var(--text); font-size: 13px; cursor: pointer; text-align: left; }
+  .navrow.on .navbtn { color: var(--strong); }
+  .navrow.sub .navbtn { height: 26px; padding-left: calc(10px + var(--d) * 16px); font-size: 12px; color: var(--muted); }
+  .navrow.sub.on .navbtn, .navrow.sub.inpath .navbtn { color: var(--strong); }
+  .navrow :global(svg) { flex: none; }
+  .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ro { color: var(--faint); display: grid; }
+  .twist { width: 22px; height: 22px; margin-right: 4px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); display: grid; place-items: center; cursor: pointer; padding: 0; }
+  .twist:hover { color: var(--text); background: #333; }
+  .twist :global(svg) { transition: transform 0.12s; }
+  .twist.open :global(svg) { transform: rotate(90deg); }
+  .n { font-size: 10px; line-height: 16px; min-width: 16px; text-align: center; padding: 0 5px; border-radius: 8px; background: #6b5a3a; color: #fff; font-weight: 600; }
+
+  main { overflow-y: auto; min-width: 0; }
+  .page { max-width: 1040px; margin: 0 auto; padding: 20px 28px 40px; display: flex; flex-direction: column; gap: 12px; }
+  .pagehead { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 20px; font-weight: 600; color: var(--strong); letter-spacing: -0.01em; }
+  .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .tools { display: flex; align-items: center; gap: 12px; }
+  .crumbs { display: flex; align-items: center; gap: 4px; color: var(--faint); flex-wrap: wrap; margin-bottom: -6px; }
+  .crumbs button { all: unset; font-size: 12px; color: var(--muted); cursor: pointer; }
+  .crumbs button:hover { color: var(--text); text-decoration: underline; }
+  .crumbs button.last { color: var(--text); cursor: default; text-decoration: none; }
+  .seg { display: flex; border: 1px solid var(--line-2); border-radius: 4px; overflow: hidden; }
+  .seg button { border: 0; border-right: 1px solid var(--line-2); background: transparent; color: var(--muted); font-size: 12px; padding: 0 10px; height: 26px; cursor: pointer; }
+  .seg button:last-child { border-right: 0; }
+  .seg button:hover:not(.on) { background: var(--hover); color: var(--text); }
+  .seg button.on { background: var(--accent-bg); color: var(--strong); }
+  .toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+  .toggle input { accent-color: var(--accent); margin: 0; }
+
+  .list { border: 1px solid var(--line-2); border-radius: 6px; overflow: hidden; }
+  .row { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .row:last-child { border-bottom: 0; }
+  .rowicon { color: var(--muted); display: grid; }
+  .grow { flex: 1; min-width: 0; }
+  .t { color: var(--strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .s { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+  .small { font-size: 12px; }
+  .wide { width: 100%; margin-top: 6px; }
+  .iconbtn { border: 0; background: transparent; color: var(--muted); width: 28px; height: 28px; display: grid; place-items: center; border-radius: 4px; cursor: pointer; flex: none; }
+  .iconbtn:hover { background: var(--hover); color: var(--text); }
+  .emptybox { padding: 14px 16px; border: 1px dashed var(--line-2); border-radius: 6px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+  .banner { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border: 1px solid var(--line-2); border-radius: 6px; font-size: 12px; line-height: 1.5; }
+  .banner :global(svg) { flex: none; margin-top: 1px; }
+  .banner b { color: var(--strong); font-weight: 600; }
+  .banner.warn { border-color: #6b5b00; } .banner.warn :global(svg) { color: var(--warn); }
+  .banner.bad { border-color: #7a2525; } .banner.bad :global(svg) { color: var(--bad); }
+  .banner.info { border-color: #1b4f7a; background: #1d2731; } .banner.info :global(svg) { color: var(--accent-2); }
+  .link { all: unset; color: var(--accent-2); cursor: pointer; font-size: 12px; }
+  .link:hover { text-decoration: underline; }
+  .loading { height: 100%; display: grid; place-items: center; }
+
+  .subforms { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; }
+  .subform { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--panel); text-align: left; cursor: pointer; color: var(--muted); }
+  .subform:hover { background: var(--hover); border-color: #4a4a4a; color: var(--text); }
+  .subform .grow { display: flex; flex-direction: column; }
+  .pendc { color: var(--pending); }
+  .sect { display: flex; align-items: baseline; gap: 12px; margin-top: 4px; }
+  .sect h2 { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
+
+  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .plist { display: grid; gap: 2px; margin: 0 -6px; }
+  .pitem { all: unset; display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 4px; cursor: pointer; color: var(--text); font-size: 13px; }
+  .pitem:hover { background: var(--hover); }
+  .card { background: var(--panel); border: 1px solid var(--line-2); border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .card.span2 { grid-column: span 2; }
+  .card h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); display: flex; align-items: center; gap: 8px; text-transform: uppercase; letter-spacing: 0.05em; }
+  .card h3 .link { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .src { font-size: 10px; text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--faint); border: 1px solid var(--line-2); border-radius: 8px; padding: 0 6px; }
+  .big { font-size: 22px; color: var(--strong); font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .big.pend, .pend { color: var(--pending) !important; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; font-size: 12px; }
+  .kv > :nth-child(odd) { color: var(--muted); }
+  .kv > :nth-child(even) { color: var(--text); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .okc { color: var(--ok) !important; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: auto; }
+  .note { font-size: 12px; color: var(--muted); line-height: 1.5; }
+  .note b { color: var(--text); font-weight: 600; }
+  .bars { display: grid; grid-template-columns: repeat(16, 1fr); gap: 6px; padding-top: 2px; }
+  .barcol { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; }
+  .bartrack { position: relative; width: 100%; max-width: 22px; height: 84px; background: #1d1d1d; border-radius: 3px; }
+  .bartrack i { position: absolute; left: 3px; right: 3px; background: var(--warn); border-radius: 2px; }
+  .bartrack i.neg { background: var(--accent-2); }
+  .zero { position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--line-2); }
+  .bv { font-size: 11px; color: var(--text); }
+  .bi { font-size: 10px; color: var(--faint); }
+
+  .diff { border-bottom: 1px solid var(--line); background: #222223; padding: 8px 12px 10px 44px; display: grid; gap: 3px; font-size: 12px; }
+  .drow { display: flex; align-items: center; gap: 8px; color: var(--faint); }
+  .drow .grow { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lockicon { color: var(--faint); display: grid; }
+
+  .changes { background: var(--side); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .chead { display: flex; align-items: center; gap: 8px; padding: 14px 16px 10px; }
+  .chead h2 { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
+  .clist { flex: 1; overflow-y: auto; padding: 0 8px; }
+  .crow { display: flex; gap: 6px; align-items: flex-start; padding: 8px 8px; border-radius: 6px; }
+  .crow:hover { background: var(--hover); }
+  .crow .t { font-size: 12px; }
+  .link2 { all: unset; cursor: pointer; display: block; color: var(--strong); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .link2:hover { text-decoration: underline; }
+  .crow .s { font-size: 11px; white-space: nowrap; }
+  .fromto { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--faint); min-width: 0; }
+  .fromto .from { color: var(--muted); text-decoration: line-through; text-decoration-color: #555; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fromto .to { color: var(--pending); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cempty { padding: 40px 16px; text-align: center; color: var(--faint); display: grid; justify-items: center; gap: 4px; }
+  .cempty p { margin: 6px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+  .cempty p.small { color: var(--faint); margin-top: 2px; }
+  .cfoot { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
+  .cfoot .grow { flex: 1; }
+  .result { margin: 0 12px 8px; display: flex; gap: 10px; padding: 10px 12px; border: 1px solid #2f6b45; border-radius: 6px; font-size: 12px; line-height: 1.5; }
+  .result :global(svg) { flex: none; color: var(--ok); margin-top: 1px; }
+  .result b { color: var(--strong); font-weight: 600; }
+  .result.bad { border-color: #7a2525; } .result.bad :global(svg) { color: var(--bad); }
+  .cerr { margin: 0 12px 6px; font-size: 12px; color: var(--bad); }
+  .cerr b { color: var(--text); font-weight: 600; }
+  .restart { display: flex; gap: 8px; margin: 0 12px 10px; }
+  .restart .btn { flex: 1; }
+
+  .status { height: 22px; flex: none; display: flex; align-items: center; justify-content: space-between; background: var(--side); border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+  .status .l, .status .r { display: flex; align-items: center; gap: 2px; height: 100%; min-width: 0; }
+  .status span:not(.acc) { padding: 0 8px; white-space: nowrap; }
+  .acc { background: var(--accent); color: #fff; height: 100%; display: flex; align-items: center; padding: 0 10px; white-space: nowrap; }
+  .acc.idle { background: var(--line-2); color: var(--text); }
+
+  .scrim { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, 0.55); }
+  .dialog { width: min(460px, 100%); background: var(--panel); border: 1px solid var(--line-2); border-radius: 8px; padding: 20px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5); }
+  .dialog h3 { margin: 0 0 8px; font-size: 15px; font-weight: 600; color: var(--strong); }
+  .dialog p { margin: 0 0 14px; font-size: 13px; line-height: 1.55; color: var(--text); }
+  .dialog .seltext { user-select: text; white-space: pre-wrap; }
+  .dlglist { display: grid; gap: 4px; margin: 0 0 16px; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; max-height: 220px; overflow: auto; }
+  .dlglist > div { display: flex; gap: 12px; }
+  .dlglist .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dlginput { width: 100%; margin: 0 0 10px; }
+  .dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+
+  @media (max-width: 1240px) { .body { grid-template-columns: 232px minmax(0, 1fr) 288px; } .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .card.span2 { grid-column: span 2; } }
+</style>
