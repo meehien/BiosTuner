@@ -5,6 +5,8 @@
   import Icon from "./Icon.svelte";
   import Setting from "./Setting.svelte";
   import CoreGrid from "./CoreGrid.svelte";
+  import Firmware from "./Firmware.svelte";
+  import { open as openFile } from "@tauri-apps/plugin-dialog";
   import { visibility, labelOf, promptOf, fmtNum, fmtTime, fmtAgo } from "./lib.js";
 
   const win = getCurrentWindow();
@@ -30,7 +32,8 @@
   let snapDiff = $state({});           // snapshot name -> [[id, then, now]]
   let profileName = $state("");
   let profileNote = $state("");
-  let smuPath = $state("");
+  let changesHidden = $state(false);
+  let cmo = $state(null);              // an opened .CMO: {path, file, board, board_matches, plan, name}
   let searchEl = $state(null);
 
   // ---- catalogue indexes
@@ -108,6 +111,7 @@
       { form: "pbs/0xB", label: "AMD PBS", icon: "layers", ro: true },
     ] },
     { title: "Manage", entries: [
+      { kind: "firmware", label: "BIOS update", icon: "download" },
       { kind: "profiles", label: "Profiles", icon: "bookmark" },
       { kind: "snapshots", label: "Snapshots", icon: "history" },
       { kind: "settings", label: "Settings", icon: "gear" },
@@ -132,7 +136,7 @@
     try {
       const [i, c] = await Promise.all([invoke("info"), invoke("catalog")]);
       info = i;
-      smuPath = i.smu_cli ?? "";
+      changesHidden = !!i.changes_hidden;
       cat = JSON.parse(c);
       values = await invoke("values");
       loadError = "";
@@ -145,7 +149,7 @@
   }
   async function refreshLive() {
     liveBusy = true;
-    try { live = await invoke("live_now"); } catch (e) { live = { hwinfo_note: String(e), smu_note: String(e), co_offsets: [] }; }
+    try { live = await invoke("live_now"); } catch (e) { live = { hwinfo_note: String(e) }; }
     liveBusy = false;
   }
   async function loadSnaps() { try { snaps = await invoke("snapshots"); } catch (e) { dialog = { kind: "error", text: String(e) }; } }
@@ -186,6 +190,7 @@
     try {
       const changes = pendingList.map((p) => ({ id: p.item.id, value: p.to }));
       report = await invoke("apply_changes", { changes });
+      changesHidden = false;
       const ok = new Set(report.outcomes.filter((o) => o.ok).map((o) => o.id));
       pending = Object.fromEntries(Object.entries(pending).filter(([id]) => !ok.has(id)));
       await reloadValues();
@@ -212,15 +217,48 @@
       loadProfiles();
     } catch (e) { dialog = { kind: "error", text: String(e) }; }
   }
-  function fillFromLive(perCore) {
+  // Puts Ai Tweaker's stored Curve Optimizer (what applies while AMD Overclocking's is Disable) into AMD
+  // Overclocking's per-core values, so the one menu holds it.
+  function copyAiTweaker(perCore) {
+    const ai = coOf("VARSTORE_OCMR_SETTINGS_NAME");
+    if (!ai) return;
     const signs = perCore.filter((i) => i.id.includes("-sign-")), mags = perCore.filter((i) => i.id.includes("-magnitude-"));
-    live.co_offsets.forEach((v, k) => {
-      if (!signs[k] || !mags[k]) return;
-      setPending(signs[k].id, v < 0 ? 1 : 0);
+    ai.vals.forEach((v, k) => {
+      if (!signs[k] || !mags[k] || v === undefined) return;
+      // The sign as Ai Tweaker stores it (a magnitude of 0 keeps its sign), so equal values make no change.
+      const s = ai.mode === 2 ? getv(field("VARSTORE_OCMR_SETTINGS_NAME", `AodPerCoreCurveOptimizerSign[${k}]`)?.id) : v < 0 ? 1 : 0;
+      setPending(signs[k].id, s ?? (v < 0 ? 1 : 0));
       setPending(mags[k].id, Math.abs(v));
     });
-    const mode = (cat?.items ?? []).find((i) => i.store === "AodSetupRpl" && i.prompt === "Curve Optimizer");
+    const mode = field("AodSetupRpl", "AodCurveOptimizer");
     if (mode && getv(mode.id) !== 2) setPending(mode.id, 2);
+  }
+  function toggleChanges() {
+    changesHidden = !changesHidden;
+    invoke("set_changes_hidden", { hidden: changesHidden }).catch(() => {});
+  }
+  function fileStem(f) { return f.replace(/\.cmo$/i, ""); }
+  async function openCmo() {
+    let path;
+    try { path = await openFile({ title: "Open an ASUS profile", filters: [{ name: "ASUS BIOS profile", extensions: ["CMO", "cmo"] }] }); } catch (e) { dialog = { kind: "error", text: String(e) }; return; }
+    if (!path) return;
+    try {
+      const r = await invoke("cmo_open", { path });
+      cmo = { ...r, path, name: fileStem(r.file) };
+      dialog = { kind: "cmo" };
+    } catch (e) { dialog = { kind: "error", title: "Not a profile BiosTuner can read", text: String(e) }; }
+  }
+  function cmoToChanges() {
+    const p = { ...pending };
+    for (const c of cmo.plan.changes) p[c.id] = c.value;
+    pending = p;
+    report = null;
+    dialog = null;
+    if (changesHidden) toggleChanges();
+  }
+  async function cmoSave() {
+    try { await invoke("cmo_to_profile", { path: cmo.path, name: cmo.name.trim() }); dialog = null; loadProfiles(); go({ kind: "profiles" }); }
+    catch (e) { dialog = { kind: "error", text: String(e) }; }
   }
   async function takeSnap() {
     try { await invoke("snapshot_take", { reason: "taken by hand" }); loadSnaps(); } catch (e) { dialog = { kind: "error", text: String(e) }; }
@@ -238,7 +276,26 @@
     const it = aod(prompt);
     return it ? { item: it, text: labelOf(it, getv(it.id)), pend: it.id in pending } : { text: "–" };
   }
-  const coMax = $derived(Math.max(30, ...(live?.co_offsets ?? []).map((v) => Math.abs(v))));
+  const byField = $derived(cat ? Object.fromEntries(cat.items.filter((i) => i.field).map((i) => [`${i.store}/${i.field}`, i])) : {});
+  const field = (store, f) => byField[`${store}/${f}`];
+  // A store's Curve Optimizer as 16 signed offsets (stored values with the changes not written yet), or null when its
+  // mode is Disable/Auto. Ai Tweaker and AMD Overclocking use the same field names.
+  function coOf(store) {
+    const val = (f) => { const it = field(store, f); return it ? getv(it.id) : undefined; };
+    const signed = (s, m) => (s === undefined || m === undefined ? undefined : s === 1 ? -m : m);
+    const mode = val("AodCurveOptimizer");
+    if (!mode) return null;
+    const vals = Array.from({ length: 16 }, (_, k) =>
+      mode === 1 ? signed(val("AodAllCoreCurveOptimizerSign"), val("AodAllCoreCurveOptimizerMagnitude"))
+      : mode === 2 ? signed(val(`AodPerCoreCurveOptimizerSign[${k}]`), val(`AodPerCoreCurveOptimizerMagnitude[${k}]`))
+      : signed(val(`AodPerCcdCurveOptimizerSign[${k >> 3}]`), val(`AodPerCcdCurveOptimizerMagnitude[${k >> 3}]`)));
+    return { mode, vals, label: ["", "All Cores", "Per Core", "Per CCD"][mode] ?? String(mode) };
+  }
+  const coAod = $derived(cat ? coOf("AodSetupRpl") : null);
+  const coAi = $derived(cat ? coOf("VARSTORE_OCMR_SETTINGS_NAME") : null);
+  const coUsed = $derived(coAod ? { ...coAod, src: "AMD Overclocking" } : coAi ? { ...coAi, src: "Ai Tweaker" } : null);
+  const coPending = $derived(cat ? ["AodCurveOptimizer", "AodAllCoreCurveOptimizerSign", "AodAllCoreCurveOptimizerMagnitude"].concat(Array.from({ length: 16 }, (_, k) => [`AodPerCoreCurveOptimizerSign[${k}]`, `AodPerCoreCurveOptimizerMagnitude[${k}]`]).flat()).some((f) => field("AodSetupRpl", f)?.id in pending) : false);
+  const coMax = $derived(Math.max(30, ...(coUsed?.vals ?? []).filter((v) => v !== undefined).map((v) => Math.abs(v))));
 
   // ---- search
   const results = $derived.by(() => {
@@ -273,14 +330,22 @@
         {#if query}<button class="clear" aria-label="Clear the search" onclick={() => (query = "")}><Icon name="x" size={12} /></button>{:else}<span class="kbd">Ctrl F</span>{/if}
       </label>
     </div>
-    <div class="caps">
+    <div class="right">
+      <button class="tbtn write" disabled={!pendingList.length || !!busy || !info?.bios_matches || !!info?.nvram_error} onclick={() => (dialog = { kind: "apply" })} title={info && !info.bios_matches ? "No settings catalogue for this BIOS" : "Write the changes into the BIOS settings"}>
+        <Icon name="check" size={14} />{busy || (pendingList.length ? `Write ${pendingList.length}` : "Write")}
+      </button>
+      <button class="tbtn" class:on={!changesHidden} aria-label={changesHidden ? "Show the changes" : "Hide the changes"} title={changesHidden ? "Show the changes" : "Hide the changes"} onclick={toggleChanges}>
+        <Icon name="panel" size={16} />{#if changesHidden && pendingList.length}<b class="n">{pendingList.length}</b>{/if}
+      </button>
+      <div class="caps">
       <button aria-label="Minimise" onclick={() => win.minimize()}><Icon name="min" /></button>
       <button aria-label={maximized ? "Restore" : "Maximise"} onclick={() => win.toggleMaximize()}><Icon name={maximized ? "restore" : "max"} /></button>
       <button aria-label="Close" class="close" onclick={() => win.close()}><Icon name="close" /></button>
+      </div>
     </div>
   </header>
 
-  <div class="body">
+  <div class="body" class:nochanges={changesHidden}>
     <!-- Sidebar: the BIOS's menus -->
     <aside class="side">
       {#each nav as sec}
@@ -387,26 +452,25 @@
               <div class="kv">
                 {#each [["PPT Limit [mW]", "PPT"], ["TDC Limit [mA]", "TDC"], ["EDC Limit [mA]", "EDC"], ["Precision Boost Overdrive Scalar", "Scalar"], ["Max CPU Boost Clock Override(+)", "Boost override"], ["Platform Thermal Throttle Limit", "Thermal limit"]] as [p, l]}
                   {@const f = fact(p)}
-                  <span>{l}</span><span class:pend={f.pend}>{l === "Thermal limit" && getv(aod("Platform Thermal Throttle Ctrl")?.id) === 0 ? "Auto" : f.text}{l === "Boost override" && f.item ? " MHz" : ""}{l === "Thermal limit" && getv(aod("Platform Thermal Throttle Ctrl")?.id) === 1 ? " °C" : ""}{l === "Scalar" && live?.pbo_scalar ? ` · CPU ${live.pbo_scalar}X` : ""}</span>
+                  <span>{l}</span><span class:pend={f.pend}>{l === "Thermal limit" && getv(aod("Platform Thermal Throttle Ctrl")?.id) === 0 ? "Auto" : f.text}{l === "Boost override" && f.item ? " MHz" : ""}{l === "Thermal limit" && getv(aod("Platform Thermal Throttle Ctrl")?.id) === 1 ? " °C" : ""}</span>
                 {/each}
               </div>
             </section>
 
             <section class="card span2">
-              <h3><Icon name="sliders" size={14} />Curve Optimizer <span class="src">ryzen-smu-cli</span> <button class="link" onclick={() => go({ kind: "form", form: fact("Curve Optimizer").item?.form ?? "aod/0x104" })}>Open</button></h3>
-              {#if live?.co_offsets?.length}
-                <div class="bars">
-                  {#each live.co_offsets as v, i}
-                    <div class="barcol" title="Core {i}: {v}">
-                      <div class="bartrack"><i class:neg={v < 0} style="height:{(Math.abs(v) / coMax) * 50}%; {v < 0 ? 'top:50%' : 'bottom:50%'}"></i><span class="zero"></span></div>
-                      <span class="bv mono">{v > 0 ? `+${v}` : v}</span>
+              <h3><Icon name="sliders" size={14} />Curve Optimizer <span class="src">stored in the BIOS</span> <button class="link" onclick={() => go({ kind: "form", form: field("AodSetupRpl", "AodCurveOptimizer")?.form ?? "aod/0x104" })}>Open</button></h3>
+              {#if coUsed}
+                <div class="bars" class:pend={coPending}>
+                  {#each coUsed.vals as v, i}
+                    <div class="barcol" title="Core {i}: {v ?? '?'}">
+                      <div class="bartrack">{#if v !== undefined}<i class:neg={v < 0} style="height:{(Math.abs(v) / coMax) * 50}%; {v < 0 ? 'top:50%' : 'bottom:50%'}"></i>{/if}<span class="zero"></span></div>
+                      <span class="bv mono">{v === undefined ? "?" : v > 0 ? `+${v}` : v}</span>
                       <span class="bi">{i}</span>
                     </div>
                   {/each}
                 </div>
-                {@const mode = fact("Curve Optimizer")}
-                <div class="note">In use now, per core. AMD Overclocking’s Curve Optimizer is <b class:pend={mode.pend}>{mode.text}</b>{mode.item && getv(mode.item.id) === 0 ? ", so the Ai Tweaker values apply." : ": it overrides Ai Tweaker’s values at the next restart."}</div>
-              {:else}<div class="note">{live?.smu_note || "Reading…"}</div>{/if}
+                <div class="note">{coUsed.label} from <b>{coUsed.src}</b>{coUsed.src === "AMD Overclocking" ? (coAi ? `, which overrides Ai Tweaker's ${coAi.label} values.` : ".") : ": AMD Overclocking's Curve Optimizer is Disable, so Ai Tweaker's values apply."}{coPending ? " Includes changes not written yet." : ""} Takes effect at each start.</div>
+              {:else}<div class="note">Curve Optimizer is off in both AMD Overclocking and Ai Tweaker.</div>{/if}
             </section>
 
             <section class="card">
@@ -473,8 +537,8 @@
           {/if}
           {#if perCore.length && (showHidden || perCore.some((i) => !vis(i).hidden))}
             <div class="sect"><h2>Per core</h2><span class="muted small grow">Negative lowers the voltage curve (undervolt). Used when Curve Optimizer is Per Core.</span>
-              {#if live?.co_offsets?.length}<button class="btn small" title="Put the offsets the CPU uses now (from Ai Tweaker) into AMD Overclocking's per-core values" onclick={() => fillFromLive(perCore)}>Fill with the values in use</button>{/if}</div>
-            <CoreGrid signs={perCore.filter((i) => i.id.includes("-sign-"))} mags={perCore.filter((i) => i.id.includes("-magnitude-"))} values={values.numbers} {pending} live={live?.co_offsets ?? []} onchange={setPending} />
+              {#if coAi}<button class="btn small" title="Put Ai Tweaker's stored Curve Optimizer values into AMD Overclocking's per-core values" onclick={() => copyAiTweaker(perCore)}>Copy Ai Tweaker's values</button>{/if}</div>
+            <CoreGrid signs={perCore.filter((i) => i.id.includes("-sign-"))} mags={perCore.filter((i) => i.id.includes("-magnitude-"))} values={values.numbers} {pending} ref={coAi?.vals ?? []} refLabel="Ai Tweaker" onchange={setPending} />
             <div class="sect"><h2>Settings</h2></div>
           {/if}
           {#if rowsOf(fid).filter((i) => !i.id.startsWith("aod/percore-")).length}
@@ -488,10 +552,14 @@
           {/if}
         </div>
 
+      {:else if view.kind === "firmware"}
+        <Firmware {info} onrestart={(fw) => (dialog = { kind: "restart", fw })} onerror={(t) => (dialog = { kind: "error", text: t })} />
+
       {:else if view.kind === "profiles"}
         <div class="page">
           <div class="pagehead"><div><h1>Profiles</h1><div class="sub">Named sets of the settings Windows can change, kept in BiosTunerData</div></div>
-            <button class="btn primary" onclick={() => (dialog = { kind: "profile" })}><Icon name="plus" size={14} />Save current settings…</button></div>
+            <div class="tools"><button class="btn" onclick={openCmo}><Icon name="file" size={14} />Open an ASUS profile (.CMO)…</button>
+              <button class="btn primary" onclick={() => (dialog = { kind: "profile" })}><Icon name="plus" size={14} />Save current settings…</button></div></div>
           {#if profiles.length}
             <div class="list">
               {#each profiles as p (p.name)}
@@ -503,7 +571,7 @@
                 </div>
               {/each}
             </div>
-          {:else}<div class="emptybox">No profiles yet. A profile keeps the values of every setting Windows can change (AMD Overclocking and the Setup options), including changes not written yet. Loading one lists what differs as changes.</div>{/if}
+          {:else}<div class="emptybox">No profiles yet. A profile keeps the values of every setting Windows can change (AMD Overclocking and the Setup options), including changes not written yet. Loading one lists what differs as changes. An ASUS profile saved from the BIOS (Tool › ASUS User Profile › Save to USB) can be opened too.</div>{/if}
         </div>
 
       {:else if view.kind === "snapshots"}
@@ -539,9 +607,7 @@
           <div class="pagehead"><div><h1>Settings</h1><div class="sub">BiosTuner keeps everything in the folder next to the program</div></div></div>
           <div class="list">
             <div class="row"><div class="grow"><div class="t">Data folder</div><div class="s mono">{info?.data_dir}</div></div><button class="btn" onclick={() => invoke("open_folder", { name: "" })}><Icon name="folder" size={14} />Open</button></div>
-            <div class="row"><div class="grow"><div class="t">ryzen-smu-cli</div><div class="s">Reads the Curve Optimizer offsets and the PBO scalar the CPU uses (CoreCycler’s tools folder)</div>
-              <input class="input mono wide" bind:value={smuPath} spellcheck="false" /></div><button class="btn" onclick={() => invoke("set_smu_cli", { path: smuPath }).then(refreshLive)}>Save</button></div>
-            <div class="row"><div class="grow"><div class="t">HWiNFO</div><div class="s">{live?.hwinfo_note || "Shared memory readable: temperatures, power and the PPT limit in use."}</div></div></div>
+            <div class="row"><div class="grow"><div class="t">HWiNFO</div><div class="s">{live?.hwinfo_note || "Shared memory readable: temperatures, power and the PPT limit in use (shown only; BiosTuner changes nothing at runtime)."}</div></div></div>
             <div class="row"><div class="grow"><div class="t">Settings catalogue</div><div class="s">BIOS {info?.catalogue_bios} of the {info?.catalogue_board}: {cat.items.length} settings in {cat.forms.length} pages, made from the BIOS image</div></div></div>
           </div>
         </div>
@@ -549,6 +615,7 @@
     </main>
 
     <!-- Changes -->
+    {#if !changesHidden}
     <aside class="changes">
       <div class="chead"><h2>Changes</h2>{#if pendingList.length}<b class="n">{pendingList.length}</b>{/if}</div>
       {#if report?.error}
@@ -582,13 +649,14 @@
           {#if !report}<div class="cempty"><Icon name="sliders" size={28} /><p>Changed settings collect here.</p><p class="muted small">They are written together, after a snapshot of every store, and take effect at the next restart.</p></div>{/if}
         {/each}
       </div>
-      <div class="cfoot">
-        <button class="btn ghost" disabled={!pendingList.length} onclick={() => { pending = {}; report = null; }}>Discard</button>
-        <button class="btn primary grow" disabled={!pendingList.length || !!busy || !info?.bios_matches || !!info?.nvram_error} onclick={() => (dialog = { kind: "apply" })}>
-          {busy || (pendingList.length ? `Write ${pendingList.length} setting${pendingList.length > 1 ? "s" : ""}` : "Write")}
-        </button>
-      </div>
+      {#if pendingList.length}
+        <div class="cfoot">
+          <button class="btn ghost grow" onclick={() => { pending = {}; report = null; }}>Discard all</button>
+          <button class="btn ghost grow" onclick={() => (dialog = { kind: "profile" })}>Save as a profile…</button>
+        </div>
+      {/if}
     </aside>
+    {/if}
   </div>
 
   <footer class="status">
@@ -621,6 +689,20 @@
           <input class="input dlginput" placeholder="Name" bind:value={profileName} />
           <input class="input dlginput" placeholder="Note (optional)" bind:value={profileNote} />
           <div class="actions"><button class="btn" onclick={() => (dialog = null)}>Cancel</button><button class="btn primary" disabled={!profileName.trim()} onclick={saveProfile}>Save</button></div>
+        {:else if dialog.kind === "cmo" && cmo}
+          {@const pl = cmo.plan}
+          <h3>ASUS profile {cmo.file}</h3>
+          {#if !cmo.board_matches}<div class="banner bad"><Icon name="warn" /><div><b>Saved on another board ({cmo.board || "unknown"}).</b> Its settings are not used.</div></div>{/if}
+          <p>{pl.changes.length ? `${pl.changes.length} setting${pl.changes.length > 1 ? "s" : ""} Windows can write differ from the BIOS now` : "The settings Windows can write already match it"}{pl.translated.length ? `; ${pl.translated.length} of them are its Ai Tweaker Curve Optimizer values, put into AMD Overclocking (which overrides Ai Tweaker)` : ""}.</p>
+          {#if pl.changes.length}<div class="dlglist">{#each pl.changes.slice(0, 8) as c}{@const it = byId[c.id]}{#if it}<div><span class="grow">{promptOf(it)}</span><span class="mono">{labelOf(it, values.numbers[c.id])} → {labelOf(it, c.value)}</span></div>{/if}{/each}{#if pl.changes.length > 8}<div class="muted">and {pl.changes.length - 8} more</div>{/if}</div>{/if}
+          {#if pl.locked.length}
+            <p class="muted small">{pl.locked.length} setting{pl.locked.length > 1 ? "s" : ""} in menus Windows cannot change (Ai Tweaker, CBS, PBS) differ too; load the .CMO in the BIOS for those:</p>
+            <div class="dlglist">{#each pl.locked.slice(0, 8) as [id, a, b]}{@const it = byId[id]}{#if it}<div><span class="grow">{promptOf(it)} <Icon name="lock" size={10} /></span><span class="mono">{labelOf(it, a)} → {labelOf(it, b)}</span></div>{/if}{/each}{#if pl.locked.length > 8}<div class="muted">and {pl.locked.length - 8} more</div>{/if}</div>
+          {/if}
+          {#if cmo.board_matches}<input class="input dlginput" placeholder="Profile name" bind:value={cmo.name} aria-label="Profile name" />{/if}
+          <div class="actions"><button class="btn" onclick={() => (dialog = null)}>Close</button>
+            <button class="btn" disabled={!cmo.board_matches || !cmo.name.trim()} onclick={cmoSave}>Save as a profile</button>
+            <button class="btn primary" disabled={!cmo.board_matches || !pl.changes.length} onclick={cmoToChanges}>Add {pl.changes.length} to the changes</button></div>
         {:else if dialog.kind === "delprofile" || dialog.kind === "delsnap"}
           <h3>Delete {dialog.kind === "delsnap" ? "this snapshot" : `“${dialog.name}”`}?</h3>
           <p>It is removed from BiosTunerData. The BIOS settings do not change.</p>
@@ -648,12 +730,21 @@
   .kbd { font-size: 10px; color: var(--faint); border: 1px solid var(--line-2); border-radius: 3px; padding: 0 4px; }
   .clear { border: 0; background: transparent; color: var(--muted); display: grid; place-items: center; width: 18px; height: 18px; border-radius: 3px; cursor: pointer; padding: 0; }
   .clear:hover { background: var(--hover); color: var(--text); }
-  .caps { display: flex; height: 32px; justify-self: end; }
+  .right { display: flex; align-items: center; justify-self: end; gap: 4px; height: 32px; }
+  .tbtn { height: 24px; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; position: relative; }
+  .tbtn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+  .tbtn.on { color: var(--text); }
+  .tbtn.write { background: var(--accent); color: #fff; padding: 0 12px; margin-right: 4px; }
+  .tbtn.write:hover:not(:disabled) { background: var(--accent-2); color: #fff; }
+  .tbtn.write:disabled { background: #2d2d2d; color: var(--faint); cursor: default; }
+  .tbtn .n { position: absolute; top: -2px; right: -4px; }
+  .caps { display: flex; height: 32px; margin-left: 4px; }
   .caps button { width: 46px; border: 0; background: transparent; display: grid; place-items: center; cursor: default; }
   .caps button:hover { background: #2d2d2d; }
   .caps button.close:hover { background: #c42b1c; color: #fff; }
 
   .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 256px minmax(0, 1fr) 320px; }
+  .body.nochanges { grid-template-columns: 256px minmax(0, 1fr); }
 
   .side { background: var(--side); border-right: 1px solid var(--line); overflow-y: auto; padding: 8px 8px 16px; }
   .sechead { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; padding: 14px 8px 6px; }
@@ -773,6 +864,8 @@
   .cempty p.small { color: var(--faint); margin-top: 2px; }
   .cfoot { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
   .cfoot .grow { flex: 1; }
+  .bars.pend .bv { color: var(--pending); }
+  .dialog .banner { margin-bottom: 12px; }
   .result { margin: 0 12px 8px; display: flex; gap: 10px; padding: 10px 12px; border: 1px solid #2f6b45; border-radius: 6px; font-size: 12px; line-height: 1.5; }
   .result :global(svg) { flex: none; color: var(--ok); margin-top: 1px; }
   .result b { color: var(--strong); font-weight: 600; }
@@ -799,5 +892,5 @@
   .dlginput { width: 100%; margin: 0 0 10px; }
   .dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 
-  @media (max-width: 1240px) { .body { grid-template-columns: 232px minmax(0, 1fr) 288px; } .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .card.span2 { grid-column: span 2; } }
+  @media (max-width: 1240px) { .body { grid-template-columns: 232px minmax(0, 1fr) 288px; } .body.nochanges { grid-template-columns: 232px minmax(0, 1fr); } .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .card.span2 { grid-column: span 2; } }
 </style>

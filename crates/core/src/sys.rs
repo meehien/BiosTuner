@@ -60,3 +60,29 @@ pub fn restart(firmware: bool) -> Result<()> {
     }
     Ok(())
 }
+
+/// Whether BitLocker protects the system drive (Some(true)), does not (Some(false)), or cannot be asked (None).
+/// A BIOS update changes the TPM measurements, so a protected drive asks for its recovery key at the next start
+/// unless BitLocker is suspended for that restart.
+pub fn bitlocker_on() -> Option<bool> {
+    let out = crate::wmi::powershell(
+        "$v = Get-CimInstance -Namespace root/CIMV2/Security/MicrosoftVolumeEncryption -ClassName Win32_EncryptableVolume \
+           -Filter \"DriveLetter='$env:SystemDrive'\" -ErrorAction Stop; if ($v) { [int]$v.ProtectionStatus } else { 0 }",
+        &[],
+    )
+    .ok()?;
+    match out.trim() {
+        "1" => Some(true),
+        "0" | "2" => Some(false),
+        _ => None,
+    }
+}
+
+/// Suspends BitLocker on the system drive for one restart (it resumes by itself after it).
+pub fn suspend_bitlocker_one_restart() -> Result<()> {
+    crate::wmi::powershell("Suspend-BitLocker -MountPoint $env:SystemDrive -RebootCount 1 -ErrorAction Stop | Out-Null", &[])?;
+    match bitlocker_on() {
+        Some(false) => Ok(()),
+        _ => anyhow::bail!("BitLocker is still on after Suspend-BitLocker"),
+    }
+}

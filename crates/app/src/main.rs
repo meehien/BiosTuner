@@ -6,25 +6,19 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 
 use biostuner_core::apply::{self, Change};
 use biostuner_core::catalog::Catalog;
 use biostuner_core::nvram::Nvram;
 use biostuner_core::state::State as Stores;
-use biostuner_core::{live, paths, profile, snapshot, sys, wmi};
+use biostuner_core::{cmo, firmware, live, paths, profile, snapshot, sys, wmi};
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(default)]
 struct Settings {
-    smu_cli: Option<String>,
     window: Option<(i32, i32, u32, u32, bool)>,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Settings { smu_cli: Some(r"D:\Tools\CoreCycler\tools\ryzen-smu-cli\ryzen-smu-cli.exe".into()), window: None }
-    }
+    changes_hidden: bool,
 }
 
 struct AppState {
@@ -68,7 +62,8 @@ struct Info {
     data_dir: String,
     nvram_error: Option<String>,
     unreadable: Vec<String>,
-    smu_cli: Option<String>,
+    catalogues: Vec<&'static str>,
+    changes_hidden: bool,
 }
 
 #[tauri::command]
@@ -86,14 +81,15 @@ fn info(st: State<'_, AppState>) -> Info {
         data_dir: data(&st).map(|d| d.display().to_string()).unwrap_or_else(|e| e),
         nvram_error: st.nv.as_ref().err().cloned(),
         unreadable,
-        smu_cli: st.settings.lock().unwrap().smu_cli.clone(),
+        catalogues: Catalog::versions(),
+        changes_hidden: st.settings.lock().unwrap().changes_hidden,
     }
 }
 
-/// The whole catalogue (JSON text; parsed once by the UI).
+/// The whole catalogue of the installed BIOS (JSON text; parsed once by the UI).
 #[tauri::command]
-fn catalog() -> &'static str {
-    biostuner_core::catalog::BUILTIN_1805
+fn catalog(st: State<'_, AppState>) -> &'static str {
+    Catalog::json_for(&st.cat.bios).unwrap_or(biostuner_core::catalog::BUILTIN[0].1)
 }
 
 #[tauri::command]
@@ -108,9 +104,8 @@ fn apply_changes(st: State<'_, AppState>, changes: Vec<Change>) -> Result<apply:
 }
 
 #[tauri::command]
-fn live_now(st: State<'_, AppState>) -> live::Live {
-    let smu = st.settings.lock().unwrap().smu_cli.clone().map(PathBuf::from);
-    live::read(smu.as_deref())
+fn live_now() -> live::Live {
+    live::read()
 }
 
 #[tauri::command]
@@ -157,17 +152,7 @@ fn profiles(st: State<'_, AppState>) -> Result<Vec<profile::Profile>, String> {
 #[tauri::command]
 fn profile_save(st: State<'_, AppState>, name: String, note: String, changes: Vec<Change>) -> Result<(), String> {
     let s = Stores::read(&st.cat, nv(&st)?);
-    let mut p = profile::capture(&st.cat, &s, &name, &note);
-    for c in changes {
-        if let Some(it) = st.cat.item(&c.id) {
-            // The profile keeps one item per field: replace whichever item of this field it holds.
-            let same: Vec<String> = p.values.keys().filter(|k| st.cat.item(k).is_some_and(|o| o.store == it.store && o.offset == it.offset)).cloned().collect();
-            for k in same {
-                p.values.remove(&k);
-            }
-            p.values.insert(c.id, c.value);
-        }
-    }
+    let p = profile::capture(&st.cat, &s, &changes, &name, &note);
     profile::save(&sub(&st, "profiles")?, &p).map_err(err)
 }
 
@@ -175,18 +160,145 @@ fn profile_save(st: State<'_, AppState>, name: String, note: String, changes: Ve
 fn profile_changes(st: State<'_, AppState>, name: String) -> Result<Vec<Change>, String> {
     let p = profile::list(&sub(&st, "profiles")?).into_iter().find(|p| p.name == name).ok_or("no such profile")?;
     let s = Stores::read(&st.cat, nv(&st)?);
-    Ok(profile::changes(&st.cat, &s, &p))
+    Ok(profile::changes(&st.cat, &s, &p).0)
+}
+
+#[derive(Serialize)]
+struct CmoPlan {
+    file: String,
+    board: String,
+    board_matches: bool,
+    plan: cmo::Plan,
+}
+
+/// Opens an ASUS .CMO profile (the BIOS's "Save to USB"): the changes for the settings Windows can write, the
+/// Ai Tweaker values translated into AMD Overclocking, and what differs in the locked stores.
+#[tauri::command]
+fn cmo_open(st: State<'_, AppState>, path: String) -> Result<CmoPlan, String> {
+    let raw = std::fs::read(&path).map_err(err)?;
+    let c = cmo::parse(&raw).map_err(|e| format!("{e:#}"))?;
+    let now = Stores::read(&st.cat, nv(&st)?);
+    let target = c.state(&st.cat);
+    let board = sys::system().board;
+    Ok(CmoPlan {
+        file: PathBuf::from(&path).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or(path.clone()),
+        board_matches: c.board.eq_ignore_ascii_case(&firmware::model_of(&board)),
+        board: c.board,
+        plan: cmo::plan(&st.cat, &now, &target),
+    })
+}
+
+/// Saves a .CMO's writable settings (with the translated Ai Tweaker values) as a BiosTuner profile.
+#[tauri::command]
+fn cmo_to_profile(st: State<'_, AppState>, path: String, name: String) -> Result<(), String> {
+    let raw = std::fs::read(&path).map_err(err)?;
+    let c = cmo::parse(&raw).map_err(|e| format!("{e:#}"))?;
+    let now = Stores::read(&st.cat, nv(&st)?);
+    let plan = cmo::plan(&st.cat, &now, &c.state(&st.cat));
+    let p = profile::capture(&st.cat, &now, &plan.changes, &name, &format!("from {}", PathBuf::from(&path).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()));
+    profile::save(&sub(&st, "profiles")?, &p).map_err(err)
+}
+
+// ---- BIOS updates
+
+#[tauri::command]
+async fn fw_releases(app: tauri::AppHandle) -> Result<Vec<firmware::Release>, String> {
+    let board = sys::system().board;
+    let _ = app;
+    tauri::async_runtime::spawn_blocking(move || firmware::releases(&board).map_err(|e| format!("{e:#}"))).await.map_err(err)?
+}
+
+fn fw_dir(st: &AppState) -> Result<PathBuf, String> {
+    sub(st, "firmware")
+}
+
+/// Downloads a version from ASUS and checks it (SHA-256, capsule, board). Progress as "fw-progress" events.
+#[tauri::command]
+async fn fw_download(app: tauri::AppHandle, release: firmware::Release) -> Result<firmware::Checked, String> {
+    let dir = fw_dir(&app.state::<AppState>())?;
+    let board = sys::system().board;
+    let h = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        firmware::download(&release, &board, &dir, &|done, total| {
+            let _ = h.emit("fw-progress", (done, total));
+        })
+        .map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Copies a checked capsule to the EFI system partition and marks it for the next restart. Takes a snapshot and
+/// saves the current settings as a profile first (a BIOS update sets the settings back to their defaults).
+#[tauri::command]
+fn fw_stage(st: State<'_, AppState>, checked: firmware::Checked) -> Result<firmware::Staged, String> {
+    let n = nv(&st)?;
+    // Check the file again: it is what gets flashed. It must be the one the download extracted, unchanged.
+    let fw_dir = sub(&st, "firmware")?;
+    let path = PathBuf::from(&checked.path);
+    if !path.canonicalize().map(|p| fw_dir.canonicalize().is_ok_and(|d| p.starts_with(d))).unwrap_or(false) {
+        return Err("the capsule is not one BiosTuner downloaded".into());
+    }
+    let cap = std::fs::read(&path).map_err(err)?;
+    let again = firmware::check_capsule(&cap, &sys::system().board);
+    if !(again.capsule_ok && again.board_matches && checked.sha256_matches && firmware::sha256_hex(&cap) == checked.cap_sha256) {
+        let mut why = again.notes.clone();
+        if firmware::sha256_hex(&cap) != checked.cap_sha256 {
+            why.push("the file changed since it was checked".into());
+        }
+        return Err(format!("the capsule did not pass the checks: {}", why.join("; ")));
+    }
+    let s = Stores::read(&st.cat, n);
+    snapshot::take(&st.cat, &s, &sub(&st, "snapshots")?, &format!("before the BIOS update to {}", checked.version)).map_err(err)?;
+    let p = profile::capture(&st.cat, &s, &[], &format!("Before BIOS {}", checked.version), &format!("saved on BIOS {} before the update", st.cat.bios));
+    profile::save(&sub(&st, "profiles")?, &p).map_err(err)?;
+    // The update changes the TPM measurements: without a suspension BitLocker asks for the recovery key.
+    match sys::bitlocker_on() {
+        Some(true) => sys::suspend_bitlocker_one_restart().map_err(|e| format!("BitLocker could not be suspended, so nothing was staged: {e:#}"))?,
+        Some(false) => {}
+        None => return Err("BitLocker's state could not be read, so nothing was staged".into()),
+    }
+    firmware::stage(n, &checked).map_err(|e| format!("{e:#}"))
+}
+
+#[derive(Serialize)]
+struct FwStatus {
+    installed: String,
+    staged: Option<firmware::Staged>,
+    staged_error: Option<String>,
+    last: Option<firmware::CapsuleResult>,
+    bitlocker: String,
+}
+
+#[tauri::command]
+fn fw_status(st: State<'_, AppState>) -> Result<FwStatus, String> {
+    let n = nv(&st)?;
+    let (staged, staged_error) = match firmware::staged(n) {
+        Ok(s) => (Some(s), None),
+        Err(e) => (None, Some(format!("{e:#}"))),
+    };
+    let bitlocker = match sys::bitlocker_on() {
+        Some(true) => "on: suspended for the update's restart, then it resumes by itself",
+        Some(false) => "off or suspended",
+        None => "state unknown",
+    };
+    Ok(FwStatus { installed: sys::system().bios, staged, staged_error, last: firmware::last_result(n).ok().flatten(), bitlocker: bitlocker.into() })
+}
+
+#[tauri::command]
+fn fw_cancel(st: State<'_, AppState>) -> Result<firmware::Staged, String> {
+    firmware::cancel(nv(&st)?).map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+fn set_changes_hidden(st: State<'_, AppState>, hidden: bool) {
+    st.settings.lock().unwrap().changes_hidden = hidden;
+    save_settings(&st);
 }
 
 #[tauri::command]
 fn profile_delete(st: State<'_, AppState>, name: String) -> Result<(), String> {
     profile::delete(&sub(&st, "profiles")?, &name).map_err(err)
-}
-
-#[tauri::command]
-fn set_smu_cli(st: State<'_, AppState>, path: Option<String>) {
-    st.settings.lock().unwrap().smu_cli = path.filter(|p| !p.trim().is_empty());
-    save_settings(&st);
 }
 
 #[tauri::command]
@@ -232,7 +344,8 @@ fn main() {
     let place = settings.window;
 
     tauri::Builder::default()
-        .manage(AppState { cat: Catalog::builtin(), data: data.clone(), nv, settings: Mutex::new(settings) })
+        .plugin(tauri_plugin_dialog::init())
+        .manage(AppState { cat: Catalog::for_bios(&sys::system().bios), data: data.clone(), nv, settings: Mutex::new(settings) })
         .setup(move |app| {
             // Frameless: the title bar is part of the page; with the shadow Windows 11 draws the rounded corners and
             // the border. The web view keeps its profile in BiosTunerData so that nothing goes to %LOCALAPPDATA%.
@@ -284,7 +397,14 @@ fn main() {
             profile_save,
             profile_changes,
             profile_delete,
-            set_smu_cli,
+            cmo_open,
+            cmo_to_profile,
+            fw_releases,
+            fw_download,
+            fw_stage,
+            fw_status,
+            fw_cancel,
+            set_changes_hidden,
             restart,
             open_folder,
         ])

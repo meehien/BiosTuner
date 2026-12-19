@@ -125,8 +125,11 @@ pub struct Catalog {
     pub items: Vec<Item>,
 }
 
-/// BIOS 1805 of the ROG STRIX X870-I GAMING WIFI, built in.
-pub const BUILTIN_1805: &str = include_str!("../../../catalog/1805/catalog.json");
+/// The built-in catalogues (BIOS version, JSON) of the ROG STRIX X870-I GAMING WIFI.
+pub const BUILTIN: &[(&str, &str)] = &[
+    ("1805", include_str!("../../../catalog/1805/catalog.json")),
+    ("1817", include_str!("../../../catalog/1817/catalog.json")),
+];
 
 impl Catalog {
     pub fn parse(json: &str) -> Result<Catalog> {
@@ -137,8 +140,23 @@ impl Catalog {
         Ok(c)
     }
 
+    /// The catalogue of BIOS 1805 (tests and fallback).
     pub fn builtin() -> Catalog {
-        Catalog::parse(BUILTIN_1805).expect("built-in catalogue")
+        Catalog::parse(BUILTIN[0].1).expect("built-in catalogue")
+    }
+
+    /// The JSON of the built-in catalogue for this BIOS version, if there is one.
+    pub fn json_for(bios: &str) -> Option<&'static str> {
+        BUILTIN.iter().find(|(v, _)| *v == bios).map(|(_, j)| *j)
+    }
+
+    /// The catalogue for the installed BIOS, or the newest built-in one (then nothing can be written).
+    pub fn for_bios(bios: &str) -> Catalog {
+        Catalog::parse(Catalog::json_for(bios).unwrap_or(BUILTIN[BUILTIN.len() - 1].1)).expect("built-in catalogue")
+    }
+
+    pub fn versions() -> Vec<&'static str> {
+        BUILTIN.iter().map(|(v, _)| *v).collect()
     }
 
     pub fn store(&self, name: &str) -> Option<&Store> {

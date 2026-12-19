@@ -26,7 +26,7 @@ const srv = http.createServer((q, r) => {
 
 const nav = async (p, label) => { await p.click(`.side .navbtn:has-text("${label}")`); };
 const views = [
-  ["01-overview", async (p) => { await p.waitForSelector(".bars .barcol"); }],
+  ["01-overview", async (p) => { await p.waitForSelector(".bars .barcol"); await p.waitForSelector(".card .note:has-text('Ai Tweaker')"); if (await p.locator("text=ryzen-smu").count()) throw new Error("ryzen-smu still shown"); }],
   ["02-amd-overclocking", async (p) => { await nav(p, "AMD Overclocking"); await p.waitForSelector(".subform"); }],
   ["03-pbo", async (p) => { await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('Precision Boost Overdrive')"); await p.waitForSelector(".setting"); }],
   ["04-per-core-co", async (p) => {
@@ -47,12 +47,12 @@ const views = [
     await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('Precision Boost Overdrive')");
     const ppt = p.locator('input[aria-label="PPT Limit [mW]"]'); await ppt.fill("230000"); await ppt.press("Enter");
     await p.locator('select[aria-label="Precision Boost Overdrive Scalar"]').selectOption({ label: "8X" });
-    await p.click(".cfoot .btn.primary"); await p.waitForSelector(".dialog:has-text('Write 2 settings')");
+    await p.click(".tbtn.write"); await p.waitForSelector(".dialog:has-text('Write 2 settings')");
   }],
   ["08-written", async (p) => {
     await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('Precision Boost Overdrive')");
     const ppt = p.locator('input[aria-label="PPT Limit [mW]"]'); await ppt.fill("230000"); await ppt.press("Enter");
-    await p.click(".cfoot .btn.primary"); await p.click(".dialog .btn.primary");
+    await p.click(".tbtn.write"); await p.click(".dialog .btn.primary");
     await p.waitForSelector(".result:has-text('1 setting written')");
     const a = await p.evaluate(() => window.mockApplied);
     if (!a || a.length !== 1 || a[0].value !== 230000) throw new Error("applied " + JSON.stringify(a));
@@ -61,8 +61,42 @@ const views = [
   ["10-ai-tweaker", async (p) => { await nav(p, "Ai Tweaker"); await p.waitForSelector(".banner.info"); }],
   ["11-snapshots", async (p) => { await nav(p, "Snapshots"); await p.waitForSelector(".row"); await p.locator(".row", { hasText: "before applying" }).locator("text=Compare").click(); await p.waitForSelector(".diff .drow"); }],
   ["12-profiles", async (p) => { await nav(p, "Profiles"); await p.waitForSelector(".row:has-text('oc200co')"); }],
-  ["13-settings", async (p) => { await nav(p, "Settings"); await p.waitForSelector(".row:has-text('ryzen-smu-cli')"); }],
+  ["13-settings", async (p) => { await nav(p, "Settings"); await p.waitForSelector(".row:has-text('HWiNFO')"); if (await p.locator("text=ryzen-smu").count()) throw new Error("ryzen-smu still shown"); }],
   ["14-narrow", async (p) => { await p.setViewportSize({ width: 1080, height: 680 }); await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('Precision Boost Overdrive')"); await p.waitForSelector(".setting"); }],
+  ["15-changes-hidden", async (p) => {
+    await p.click('.tbtn[aria-label="Hide the changes"]');
+    if (await p.locator("aside.changes").count()) throw new Error("the changes panel is still shown");
+    await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('Precision Boost Overdrive')");
+    const ppt = p.locator('input[aria-label="PPT Limit [mW]"]'); await ppt.fill("230000"); await ppt.press("Enter");
+    await p.waitForSelector(".tbtn.write:not([disabled]):has-text('Write 1')");
+    await p.waitForSelector('.tbtn[aria-label="Show the changes"] .n');
+    if (await p.evaluate(() => window.mockHidden) !== true) throw new Error("hidden state not saved");
+  }],
+  ["16-bios-update", async (p) => {
+    await nav(p, "BIOS update"); await p.waitForSelector(".rel:has-text('1817')");
+    await p.locator(".rel", { hasText: "1817" }).locator("text=Download and check").click();
+    await p.waitForSelector(".checked:has-text('passed every check')");
+    await p.click("text=Install at the next restart…"); await p.waitForSelector(".dialog:has-text('Install BIOS 1817')");
+    await p.click(".dialog .btn.primary"); await p.waitForSelector(".card:has-text('Installs BIOS 1817')");
+  }],
+  ["17-open-cmo", async (p) => {
+    await nav(p, "Profiles"); await p.click("text=Open an ASUS profile (.CMO)…");
+    await p.waitForSelector(".dialog:has-text('ASUS profile oc200co.CMO')");
+    await p.screenshot({ path: path.join(out, "17-open-cmo-dialog.png") });
+    await p.click(".dialog .btn.primary:has-text('Add 16 to the changes')");
+    const n = await p.locator(".crow").count(); if (n !== 16) throw new Error(`expected 16 changes, got ${n}`);
+  }],
+  ["18-copy-ai-tweaker", async (p) => {
+    await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('Precision Boost Overdrive')"); await p.click(".subform:has(.t:text-is('Curve Optimizer'))");
+    await p.locator('select[aria-label="Curve Optimizer"]').selectOption({ label: "Per Core" });
+    await p.waitForSelector(".core .now:has-text('Ai Tweaker -30')");
+    await p.click("text=Copy Ai Tweaker's values");
+    await p.waitForSelector('input[aria-label="Core 0 Curve Optimizer"]');
+    const v = await p.locator('input[aria-label="Core 4 Curve Optimizer"]').inputValue();
+    if (v !== "-26") throw new Error(`core 4 shows ${v}`);
+    const t = await p.locator(".crow .t").allTextContents();
+    if (t.length !== 16) throw new Error(`expected 16 changes, got ${t.length}: ${t.join(", ")}`);
+  }],
 ];
 
 srv.listen(0, async () => {

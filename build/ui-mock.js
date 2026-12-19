@@ -18,14 +18,13 @@ window.__TAURI_INTERNALS__ = {
   transformCallback: (cb) => { const id = ++n; cbs[id] = cb; return id; },
   unregisterCallback: () => {},
   invoke: async (cmd, args) => {
-    if (cmd.startsWith("plugin:")) return cmd.includes("is_maximized") ? false : null;
+    if (cmd.startsWith("plugin:") && cmd !== "plugin:dialog|open") return cmd.includes("is_maximized") ? false : null;
     switch (cmd) {
       case "info": return { system: { bios: "1805", bios_date: "09/18/2026", board: "ROG STRIX X870-I GAMING WIFI", vendor: "ASUSTeK COMPUTER INC.", admin: true },
-        bios_matches: window.MOCK_BIOS ? false : true, catalogue_bios: "1805", catalogue_board: "ROG STRIX X870-I GAMING WIFI", data_dir: "D:\\Tools\\BiosTuner\\BiosTunerData", nvram_error: null, unreadable: [], smu_cli: "D:\\Tools\\CoreCycler\\tools\\ryzen-smu-cli\\ryzen-smu-cli.exe" };
+        bios_matches: window.MOCK_BIOS ? false : true, catalogue_bios: "1805", catalogue_board: "ROG STRIX X870-I GAMING WIFI", data_dir: "D:\\Tools\\BiosTuner\\BiosTunerData", nvram_error: null, unreadable: [], catalogues: ["1805", "1817"], changes_hidden: !!window.MOCK_HIDDEN };
       case "catalog": return fetchText("/catalog.json");
       case "values": if (!values) values = JSON.parse(await fetchText("/mock-values.json")); return values;
-      case "live_now": return { hwinfo_note: "", tctl: 54.3, ppt_w: 42.5, ppt_limit_w: 1000, tdc_pct: 0.8, edc_pct: 2.7, thermal_pct: 49.8, freq_limit_mhz: 5621, core_clock_max_mhz: 5512, vcore: 1.088, smu_note: "", pbo_scalar: 10,
-        co_offsets: [-30, -30, -30, -30, -26, -26, -26, -26, -25, -15, -30, -15, -5, 0, -20, -26] };
+      case "live_now": return { hwinfo_note: "", tctl: 54.3, ppt_w: 42.5, ppt_limit_w: 1000, tdc_pct: 0.8, edc_pct: 2.7, thermal_pct: 49.8, freq_limit_mhz: 5621, core_clock_max_mhz: 5512, vcore: 1.088 };
       case "apply_changes": {
         window.mockApplied = args.changes;
         for (const c of args.changes) values.numbers[c.id] = c.value;
@@ -36,6 +35,23 @@ window.__TAURI_INTERNALS__ = {
       case "snapshot_changes": return [{ id: "aod/0x9F", value: 400000 }];
       case "profiles": return profiles;
       case "profile_changes": return [{ id: "aod/0x9F", value: 230000 }];
+      case "set_changes_hidden": window.mockHidden = args.hidden; return null;
+      case "fw_status": return { installed: "1805", staged: window.mockStaged ?? { flag: false, files: [] }, staged_error: null, last: null, bitlocker: "off or suspended" };
+      case "fw_releases": return [
+        { version: "1817", date: "2026/12/10", release: false, size: "21.4 MBytes", description: "Beta version\nUpdated AGESA to ComboAM5PI 1.3.0.1e", url: "https://dlcdnets.asus.com/x.zip", sha256: "b210c670" },
+        { version: "1805", date: "2026/09/18", release: true, size: "21.3 MBytes", description: "Improved system stability", url: "https://dlcdnets.asus.com/y.zip", sha256: "a71cb8dc" },
+        { version: "1654", date: "2026/05/02", release: true, size: "20.9 MBytes", description: "Improved DRAM compatibility", url: "https://dlcdnets.asus.com/z.zip", sha256: "00" },
+      ];
+      case "fw_download": return { version: args.release.version, path: "D:\\Tools\\BiosTuner\\BiosTunerData\\firmware\\1817\\1817.cap", size: 33556480, sha256: "b210c670" + "0".repeat(56), sha256_matches: true, cap_sha256: "c".repeat(64), capsule_ok: true, board_in_capsule: "ROG-STRIX-X870-I-GAMING-WIFI", board_matches: true, project: "A5573", notes: [] };
+      case "fw_stage": window.mockStaged = { flag: true, files: [`BiosTuner-${args.checked.version}.cap`] }; return window.mockStaged;
+      case "fw_cancel": window.mockStaged = null; return { flag: false, files: [] };
+      case "plugin:dialog|open": return "D:\\Profiles\\oc200co.CMO";
+      case "cmo_open": {
+        const mags = [30, 30, 30, 30, 26, 26, 26, 26, 25, 15, 30, 15, 5, 0, 20, 26];
+        const changes = [{ id: "aod/0xAF", value: 2 }].concat(mags.map((m, k) => ({ id: `aod/percore-magnitude-${k}`, value: m })).filter((c) => c.value));
+        return { file: "oc200co.CMO", board: "ROG-STRIX-X870-I-GAMING-WIFI", board_matches: true, plan: { changes, translated: changes.map((c) => c.id), locked: [] } };
+      }
+      case "cmo_to_profile": profiles.unshift({ name: args.name, created: 1797700000, bios: "1805", note: "from oc200co.CMO", values: {} }); return null;
       default: return null;
     }
   },

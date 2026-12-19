@@ -1,7 +1,7 @@
 <script>
   // AMD Overclocking's per-core Curve Optimizer as one signed number per core (-12 = Negative 12), the way it is
-  // tuned, instead of 32 separate sign and magnitude lines. Shows what the CPU uses now under each core.
-  let { signs, mags, values, pending, live = [], disabled = false, onchange } = $props();
+  // tuned, instead of 32 separate sign and magnitude lines. Shows another menu's stored value (ref) next to each core.
+  let { signs, mags, values, pending, ref = [], refLabel = "", disabled = false, onchange } = $props();
 
   const cur = (it) => (it.id in pending ? pending[it.id] : values[it.id]);
   function signed(k) {
@@ -38,7 +38,7 @@
   {#each signs as _, k}
     {@const v = signed(k)}
     <div class="core" class:pending={changed(k)}>
-      <div class="head"><span class="cn">Core {k}</span>{#if live[k] !== undefined}<span class="now" title="What the CPU uses now">now {live[k] > 0 ? `+${live[k]}` : live[k]}</span>{/if}</div>
+      <div class="head"><span class="cn">Core {k}</span>{#if ref[k] !== undefined}<span class="now" title="{refLabel}'s stored value">{refLabel} {ref[k] > 0 ? `+${ref[k]}` : ref[k]}</span>{/if}</div>
       <div class="edit">
         <button class="stp" {disabled} aria-label="Core {k} one lower" onclick={() => step(k, -1)}>−</button>
         <input class="input mono" {disabled} aria-label="Core {k} Curve Optimizer"

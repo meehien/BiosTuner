@@ -8,7 +8,7 @@ use biostuner_core::catalog::{Catalog, Item, Route};
 use biostuner_core::cond::item_visibility;
 use biostuner_core::nvram::{FileNvram, Nvram};
 use biostuner_core::state::State;
-use biostuner_core::{live, paths, profile, snapshot, sys};
+use biostuner_core::{cmo, firmware, live, paths, profile, snapshot, sys};
 
 const HELP: &str = "BiosTuner-cli: the BIOS settings of this PC from Windows (run as administrator)
 
@@ -21,8 +21,12 @@ const HELP: &str = "BiosTuner-cli: the BIOS settings of this PC from Windows (ru
   BiosTuner-cli diff NAME                    what differs between a snapshot and now
   BiosTuner-cli restore NAME [--dry-run]     write the writable settings back to a snapshot's values
   BiosTuner-cli profiles                     list the profiles
-  BiosTuner-cli live                         what the CPU uses now (HWiNFO, ryzen-smu-cli)
+  BiosTuner-cli live                         CPU readings from HWiNFO (shown only)
   BiosTuner-cli values                       every setting's value as JSON
+  BiosTuner-cli cmo FILE                     what an ASUS .CMO profile would change (nothing is written)
+  BiosTuner-cli firmware list                ASUS's BIOS versions for this board
+  BiosTuner-cli firmware check VERSION       download a version and check it (SHA-256, capsule, board)
+  BiosTuner-cli firmware status              a staged update, and the firmware's report of the last one
 
   --nvram DIR   read and write .bin files in DIR instead of the firmware (as dump-bios-vars.ps1 makes them)
   --bios VER    the installed BIOS version, with --nvram (default: the catalogue's)";
@@ -98,7 +102,8 @@ fn run() -> Result<()> {
     let bios_opt = take_opt(&mut args, "--bios");
     let dry = flag(&mut args, "--dry-run");
     let all = flag(&mut args, "--all");
-    let cat = Catalog::builtin();
+    let cat = Catalog::for_bios(&sys::system().bios);
+    let cat = if nv_dir.is_some() { Catalog::builtin() } else { cat };
     let Some(cmd) = args.first().cloned() else {
         println!("{HELP}");
         return Ok(());
@@ -234,9 +239,48 @@ fn run() -> Result<()> {
             let nv = nvram(&nv_dir)?;
             println!("{}", serde_json::to_string(&State::read(&cat, nv.as_ref()).values(&cat)?)?);
         }
+        "cmo" => {
+            let raw = std::fs::read(rest.first().context("which .CMO?")?)?;
+            let c = cmo::parse(&raw)?;
+            let nv = nvram(&nv_dir)?;
+            let now = State::read(&cat, nv.as_ref());
+            let plan = cmo::plan(&cat, &now, &c.state(&cat));
+            println!("board {}; {} changes ({} translated from Ai Tweaker), {} locked settings differ", c.board, plan.changes.len(), plan.translated.len(), plan.locked.len());
+            for ch in &plan.changes {
+                let it = cat.item(&ch.id).unwrap();
+                println!("  {:<48} {:?} -> {}{}", it.prompt, now.value(it), ch.value, if plan.translated.contains(&ch.id) { "  (from Ai Tweaker)" } else { "" });
+            }
+            for (id, a, b) in plan.locked.iter().take(40) {
+                println!("  locked {:<41} {:?} -> {:?}", cat.item(id).unwrap().prompt, a, b);
+            }
+        }
+        "firmware" => {
+            let board = if system.board.is_empty() { cat.board.clone() } else { system.board.clone() };
+            match rest.first().map(String::as_str) {
+                Some("list") => {
+                    for r in firmware::releases(&board)? {
+                        println!("{:<6} {:<11} {:<5} {:>6}  {}", r.version, r.date, if r.release { "" } else { "beta" }, r.size, r.description.lines().next().unwrap_or(""));
+                    }
+                }
+                Some("check") => {
+                    let v = rest.get(1).context("which version?")?;
+                    let rel = firmware::releases(&board)?.into_iter().find(|r| &r.version == v).context("no such version")?;
+                    let c = firmware::download(&rel, &board, &paths::sub("firmware")?, &|_, _| {})?;
+                    println!("{}", serde_json::to_string_pretty(&c)?);
+                    println!("{}", if c.ok() { "passes the checks" } else { "does NOT pass the checks" });
+                }
+                Some("status") => {
+                    let nv = nvram(&nv_dir)?;
+                    println!("OsIndications 0x{:x}", firmware::os_indications(nv.as_ref())?);
+                    println!("staged: {:?}", firmware::staged(nv.as_ref())?);
+                    println!("last capsule: {:?}", firmware::last_result(nv.as_ref())?);
+                    println!("BitLocker on the system drive: {}", match biostuner_core::sys::bitlocker_on() { Some(true) => "on", Some(false) => "off or suspended", None => "unknown" });
+                }
+                _ => bail!("firmware list | check VERSION | status"),
+            }
+        }
         "live" => {
-            let smu = std::env::var_os("BIOSTUNER_SMU").map(PathBuf::from).or_else(|| Some(PathBuf::from(r"D:\Tools\CoreCycler\tools\ryzen-smu-cli\ryzen-smu-cli.exe")));
-            println!("{}", serde_json::to_string_pretty(&live::read(smu.as_deref()))?);
+            println!("{}", serde_json::to_string_pretty(&live::read())?);
         }
         _ => {
             println!("{HELP}");

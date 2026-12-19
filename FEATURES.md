@@ -1,0 +1,21 @@
+# BiosTuner features
+
+## 0.2 (#1)
+- Write sits in the title bar with the number of changes; the changes panel on the right can be hidden (remembered).
+- BIOS update: ASUS's versions for the board, download with progress, checks (ASUS's SHA-256 of the ZIP, AMI signed
+  capsule header and sizes, board name in the capsule), install at the next restart through capsule on disk; a
+  snapshot and a "Before BIOS <version>" profile first; BitLocker suspended for that one restart when it is on;
+  cancel before the restart; the firmware's result afterwards. CLI: `firmware list|check|status`.
+- ASUS profiles (.CMO): opened from Windows; the settings Windows can write become changes or a BiosTuner profile,
+  Ai Tweaker's Curve Optimizer is translated into AMD Overclocking, the differences in locked menus are listed.
+  CLI: `cmo FILE`.
+- Settings catalogue per BIOS version (1805, 1817), made from ASUS's capsule by tools/make-catalog-from-capsule.sh.
+- Only settings the BIOS stores: ryzen-smu-cli removed (its values last until the next restart). The overview shows
+  the Curve Optimizer stored in the BIOS and which menu applies; the per-core grid shows Ai Tweaker's stored values
+  and copies them into AMD Overclocking.
+
+## 0.1
+- Every BIOS 1805 menu page with its options, ranges, defaults and show/hide rules; AMD Overclocking written
+  directly, Setup options through ASUS WMI, each read back after a snapshot of every store; Ai Tweaker, CBS, PBS
+  shown read-only.
+- Per-core Curve Optimizer grid, search, snapshots, profiles, HWiNFO readings, portable data folder.
