@@ -447,7 +447,6 @@
                 <span>Load</span><span>{liveOk ? `${live.utility_pct?.toFixed(1)} %` : "–"}</span>
                 <span title="Windows' % Performance Limit: below 100 when power, thermal or other limits hold the clocks back">Performance limit</span><span>{!liveOk || live.perf_limit_pct == null ? "–" : live.perf_limit_pct >= 100 ? "none" : `${live.perf_limit_pct.toFixed(0)} %`}</span>
               </div>
-              <div class="note small" title={live?.note || ""}>{live?.note ? `Not available: ${live.note}` : liveOk ? "No temperature: Windows gives none for this CPU without a driver." : "Waiting for Windows' first sample…"}</div>
             </section>
 
             <section class="card">
