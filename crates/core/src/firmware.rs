@@ -191,8 +191,13 @@ fn hex(b: &[u8]) -> String {
 pub struct Staged {
     /// OsIndications has the capsule-on-disk bit.
     pub flag: bool,
-    /// BiosTuner's capsules waiting in \EFI\UpdateCapsule.
+    /// BiosTuner's capsules waiting in \EFI\UpdateCapsule of the partition the firmware reads.
     pub files: Vec<String>,
+    /// That partition: the boot option the firmware takes it from, and where it is.
+    pub target: Option<crate::esp::Target>,
+    /// BiosTuner capsules on other EFI system partitions, which the firmware does not read ("disk 0, partition 1:
+    /// BiosTuner-1817.cap"). Staging and cancelling remove them.
+    pub elsewhere: Vec<String>,
 }
 
 pub fn os_indications(nv: &dyn Nvram) -> Result<u64> {
@@ -203,24 +208,59 @@ fn set_os_indications(nv: &dyn Nvram, v: u64) -> Result<()> {
     nv.write("OsIndications", GLOBAL, &v.to_le_bytes(), crate::nvram::NV_BS_RT)
 }
 
-/// Copies the checked capsule to the EFI system partition and sets the capsule-on-disk bit.
+fn ours(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(STAGED_PREFIX))
+        .map(|e| e.path())
+        .collect()
+}
+
+/// Removes BiosTuner's capsules from every EFI system partition except the firmware's; returns what was there.
+fn clear_elsewhere(target: &str, remove: bool) -> Result<Vec<String>> {
+    let mut found = Vec::new();
+    for (vol, loc) in esps()? {
+        if vol == target {
+            continue;
+        }
+        with_volume(&vol, |root| {
+            for f in ours(&root.join("EFI").join("UpdateCapsule")) {
+                found.push(format!("{loc}: {}", f.file_name().unwrap_or_default().to_string_lossy()));
+                if remove {
+                    std::fs::remove_file(&f).with_context(|| format!("remove {} on {loc}", f.display()))?;
+                }
+            }
+            Ok(())
+        })?;
+    }
+    Ok(found)
+}
+
+/// Copies the checked capsule into \EFI\UpdateCapsule of the partition the firmware reads (see esp.rs) and sets the
+/// capsule-on-disk bit. BiosTuner capsules elsewhere are removed first.
 pub fn stage(nv: &dyn Nvram, checked: &Checked) -> Result<Staged> {
     if !checked.ok() {
         bail!("the capsule did not pass the checks: {}", checked.notes.join("; "));
     }
     let cap = std::fs::read(&checked.path).context("the downloaded capsule")?;
-    with_esp(|esp| {
+    let t = target(nv)?;
+    clear_elsewhere(&t.volume, true)?;
+    with_volume(&t.volume, |esp| {
         let dir = esp.join("EFI").join("UpdateCapsule");
         std::fs::create_dir_all(&dir).context("create \\EFI\\UpdateCapsule")?;
-        for e in std::fs::read_dir(&dir)?.flatten() {
-            if e.file_name().to_string_lossy().starts_with(STAGED_PREFIX) {
-                std::fs::remove_file(e.path())?;
-            }
+        for f in ours(&dir) {
+            std::fs::remove_file(f)?;
         }
         let target = dir.join(format!("{STAGED_PREFIX}{}.cap", checked.version));
         std::fs::write(&target, &cap).context("write the capsule to the EFI system partition")?;
         if std::fs::read(&target)? != cap {
             bail!("the capsule on the EFI system partition differs from the download");
+        }
+        // The firmware skips files marked read-only, hidden, system or directory.
+        if std::fs::metadata(&target)?.permissions().readonly() {
+            bail!("the staged capsule is read-only, the firmware would skip it");
         }
         Ok(())
     })?;
@@ -231,27 +271,23 @@ pub fn stage(nv: &dyn Nvram, checked: &Checked) -> Result<Staged> {
 
 pub fn staged(nv: &dyn Nvram) -> Result<Staged> {
     let flag = os_indications(nv)? & FILE_CAPSULE_DELIVERY != 0;
-    let files = with_esp(|esp| {
-        Ok(std::fs::read_dir(esp.join("EFI").join("UpdateCapsule"))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| n.starts_with(STAGED_PREFIX))
-            .collect())
+    let t = target(nv)?;
+    let files = with_volume(&t.volume, |esp| {
+        Ok(ours(&esp.join("EFI").join("UpdateCapsule")).iter().map(|f| f.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect())
     })?;
-    Ok(Staged { flag, files })
+    let elsewhere = clear_elsewhere(&t.volume, false)?;
+    Ok(Staged { flag, files, target: Some(t), elsewhere })
 }
 
 pub fn cancel(nv: &dyn Nvram) -> Result<Staged> {
-    with_esp(|esp| {
-        for e in std::fs::read_dir(esp.join("EFI").join("UpdateCapsule")).into_iter().flatten().flatten() {
-            if e.file_name().to_string_lossy().starts_with(STAGED_PREFIX) {
-                std::fs::remove_file(e.path())?;
-            }
+    let t = target(nv)?;
+    with_volume(&t.volume, |esp| {
+        for f in ours(&esp.join("EFI").join("UpdateCapsule")) {
+            std::fs::remove_file(f)?;
         }
         Ok(())
     })?;
+    clear_elsewhere(&t.volume, true)?;
     let v = os_indications(nv)?;
     if v & FILE_CAPSULE_DELIVERY != 0 {
         set_os_indications(nv, v & !FILE_CAPSULE_DELIVERY)?;
@@ -293,32 +329,27 @@ pub fn last_result(nv: &dyn Nvram) -> Result<Option<CapsuleResult>> {
     Ok(Some(CapsuleResult { variable: name, processed, status, status_text }))
 }
 
-/// Runs `f` with the EFI system partition mounted on a free drive letter (mountvol /S), unmounted after.
 #[cfg(windows)]
-fn with_esp<T>(f: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
-    let used: Vec<char> = ('D'..='Z').filter(|c| Path::new(&format!("{c}:\\")).exists()).collect();
-    let letter = ('B'..='Z').rev().find(|c| !used.contains(c) && *c != 'C').context("no free drive letter for the EFI system partition")?;
-    let mnt = format!("{letter}:");
-    let run = |args: &[&str]| -> Result<()> {
-        let mut c = std::process::Command::new("mountvol.exe");
-        c.args(args);
-        crate::wmi::hide_window(&mut c);
-        let o = c.output()?;
-        if !o.status.success() {
-            bail!("mountvol {}: {}", args.join(" "), String::from_utf8_lossy(&o.stdout).trim());
-        }
-        Ok(())
-    };
-    run(&[&mnt, "/S"]).context("mount the EFI system partition")?;
-    let r = f(&PathBuf::from(format!("{mnt}\\")));
-    let _ = run(&[&mnt, "/D"]);
-    r
-}
+use crate::esp::{all as esps, target, with_volume};
 
+// Off Windows (tests): one directory stands for the firmware's ESP (BIOSTUNER_ESP).
 #[cfg(not(windows))]
-fn with_esp<T>(f: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
-    let d = std::env::var_os("BIOSTUNER_ESP").map(PathBuf::from).context("the EFI system partition is reached on Windows only (BIOSTUNER_ESP for tests)")?;
-    f(&d)
+fn target(_nv: &dyn Nvram) -> Result<crate::esp::Target> {
+    let d = std::env::var("BIOSTUNER_ESP").context("the EFI system partition is reached on Windows only (BIOSTUNER_ESP for tests)")?;
+    Ok(crate::esp::Target {
+        via: "test".into(),
+        option: crate::esp::BootOption { name: "test".into(), description: "test".into(), partition: None },
+        volume: d,
+        location: "test".into(),
+    })
+}
+#[cfg(not(windows))]
+fn esps() -> Result<Vec<(String, String)>> {
+    Ok(Vec::new())
+}
+#[cfg(not(windows))]
+fn with_volume<T>(volume: &str, f: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
+    f(Path::new(volume))
 }
 
 #[cfg(test)]

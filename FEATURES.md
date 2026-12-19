@@ -1,5 +1,10 @@
 # BiosTuner features
 
+## 0.3.1 (#4)
+- BIOS update: the capsule goes to the EFI system partition the firmware reads (BootNext's boot option, else the
+  first BootOrder option on an ESP, as BIOS 1805's capsule-on-disk module does), no longer Windows' system ESP; the
+  page shows which partition; old BiosTuner capsules on other ESPs are listed and removed when staging or cancelling.
+
 ## 0.3 (#3)
 - The CPU card and the status bar read what Windows itself measures, once a second (no HWiNFO, no driver): package
   and per-core power from the CPU's RAPL counters (Energy Meter), per-core clocks, load, Windows' performance limit.

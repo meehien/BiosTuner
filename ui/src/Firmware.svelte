@@ -68,6 +68,7 @@
       <div class="kv">
         <span>Settings catalogues</span><span>{info?.catalogues?.join(", ")}</span>
         {#if status?.bitlocker}<span>BitLocker</span><span>{status.bitlocker}</span>{/if}
+        {#if status?.staged?.target}{@const t = status.staged.target}<span title="The firmware reads \EFI\UpdateCapsule from the partition of BootNext's boot option, else of the first BootOrder option on an EFI system partition">Update read from</span><span title="{t.option.name} via {t.via}">{t.option.description}, {t.location}</span>{/if}
         {#if status?.last}<span>Last update by the firmware</span><span class:okc={status.last.status === 0} class:badc={status.last.status !== 0}>{status.last.status_text}</span><span>When</span><span>{status.last.processed} UTC</span>{/if}
       </div>
     </section>
@@ -75,7 +76,7 @@
       <h3><Icon name="restart" size={14} />Next restart</h3>
       {#if staged}
         <div class="big pend">Installs BIOS {stagedVersion}</div>
-        <div class="note">The capsule is on the EFI system partition and the firmware is told to flash it. The screen stays dark or shows ASUS’s progress for a few minutes; keep the power on.</div>
+        <div class="note">The capsule is in \EFI\UpdateCapsule on {status.staged.target?.location ?? "the EFI system partition"} (boot option “{status.staged.target?.option?.description}”), where the firmware looks, and the firmware is told to flash it. The screen stays dark or shows ASUS’s progress for a few minutes; keep the power on.</div>
         <div class="acts"><button class="btn primary" onclick={() => onrestart(false)}><Icon name="restart" size={14} />Restart now</button><button class="btn" onclick={cancel}>Cancel the update</button></div>
       {:else if status?.staged_error}
         <div class="note">{status.staged_error}</div>
@@ -85,6 +86,10 @@
       {/if}
     </section>
   </div>
+
+  {#if status?.staged?.elsewhere?.length}
+    <div class="banner warn"><Icon name="warn" /><div><b>Old BiosTuner capsules on another EFI system partition, where the firmware does not look:</b> {status.staged.elsewhere.join(", ")}. Installing or cancelling removes them.</div></div>
+  {/if}
 
   {#if checked}
     {@const ok = checked.sha256_matches && checked.capsule_ok && checked.board_matches}
@@ -140,6 +145,7 @@
       <h3>Install BIOS {confirm.version} at the next restart?</h3>
       <ul>
         <li>BiosTuner saves a snapshot and a profile “Before BIOS {confirm.version}” of the current settings first.</li>
+        <li>The capsule goes to {status?.staged?.target ? `${status.staged.target.location} (boot option “${status.staged.target.option.description}”)` : "the EFI system partition"}: the firmware reads updates from the partition of its first boot option.</li>
         <li>A BIOS update sets every setting back to its default. AMD Overclocking and Setup settings come back with the profile{info?.catalogues?.includes(confirm.version) ? "" : " once BiosTuner has this version’s catalogue"}; Ai Tweaker settings (LLC, VRM, voltages) come back by loading your .CMO in the BIOS (Tool › ASUS User Profile).</li>
         <li>If BitLocker protects the system drive, it is suspended for this one restart (the update changes what the TPM measures) and resumes by itself.</li>
         <li>The firmware checks ASUS’s signature before flashing. Keep the PC powered until Windows is back.</li>
@@ -194,8 +200,10 @@
   .bar { width: 100%; height: 4px; background: var(--line-2); border-radius: 2px; overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--accent-2); transition: width 0.2s; }
   .emptybox { padding: 14px 16px; border: 1px dashed var(--line-2); border-radius: 6px; color: var(--muted); font-size: 12px; }
-  .banner { display: flex; gap: 10px; padding: 10px 14px; border: 1px solid #7a2525; border-radius: 6px; font-size: 12px; }
+  .banner { display: flex; gap: 10px; padding: 10px 14px; border: 1px solid #7a2525; border-radius: 6px; font-size: 12px; line-height: 1.5; }
   .banner :global(svg) { color: var(--bad); flex: none; }
+  .banner.warn { border-color: #6b5b00; }
+  .banner.warn :global(svg) { color: var(--warn); }
   .foot { margin: 4px 2px 0; line-height: 1.5; }
   .muted { color: var(--muted); }
   .mono { font-family: "Cascadia Mono", Consolas, monospace; overflow-wrap: anywhere; }

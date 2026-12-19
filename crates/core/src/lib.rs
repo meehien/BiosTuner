@@ -7,6 +7,7 @@ pub mod catalog;
 pub mod cmo;
 pub mod cond;
 pub mod efi_decompress;
+pub mod esp;
 pub mod firmware;
 pub mod live;
 pub mod nvram;

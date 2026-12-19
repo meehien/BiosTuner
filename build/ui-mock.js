@@ -36,15 +36,18 @@ window.__TAURI_INTERNALS__ = {
       case "profiles": return profiles;
       case "profile_changes": return [{ id: "aod/0x9F", value: 230000 }];
       case "set_changes_hidden": window.mockHidden = args.hidden; return null;
-      case "fw_status": return { installed: "1805", staged: window.mockStaged ?? { flag: false, files: [] }, staged_error: null, last: null, bitlocker: "off or suspended" };
+      case "fw_status": {
+        const target = { via: "BootOrder", option: { name: "Boot0004", description: "UEFI OS", partition: "fb7e0867-1f54-46bd-be93-d296bfac5600" }, volume: "\\\\?\\Volume{fb7e0867-1f54-46bd-be93-d296bfac5600}\\", location: "disk 1, partition 1" };
+        return { installed: "1805", staged: { ...(window.mockStaged ?? { flag: false, files: [], elsewhere: ["disk 0, partition 1: BiosTuner-1817.cap"] }), target }, staged_error: null, last: null, bitlocker: "off or suspended" };
+      }
       case "fw_releases": return [
         { version: "1817", date: "2026/12/10", release: false, size: "21.4 MBytes", description: "Beta version\nUpdated AGESA to ComboAM5PI 1.3.0.1e", url: "https://dlcdnets.asus.com/x.zip", sha256: "b210c670" },
         { version: "1805", date: "2026/09/18", release: true, size: "21.3 MBytes", description: "Improved system stability", url: "https://dlcdnets.asus.com/y.zip", sha256: "a71cb8dc" },
         { version: "1654", date: "2026/05/02", release: true, size: "20.9 MBytes", description: "Improved DRAM compatibility", url: "https://dlcdnets.asus.com/z.zip", sha256: "00" },
       ];
       case "fw_download": return { version: args.release.version, path: "D:\\Tools\\BiosTuner\\BiosTunerData\\firmware\\1817\\1817.cap", size: 33556480, sha256: "b210c670" + "0".repeat(56), sha256_matches: true, cap_sha256: "c".repeat(64), capsule_ok: true, board_in_capsule: "ROG-STRIX-X870-I-GAMING-WIFI", board_matches: true, project: "A5573", notes: [] };
-      case "fw_stage": window.mockStaged = { flag: true, files: [`BiosTuner-${args.checked.version}.cap`] }; return window.mockStaged;
-      case "fw_cancel": window.mockStaged = null; return { flag: false, files: [] };
+      case "fw_stage": window.mockStaged = { flag: true, files: [`BiosTuner-${args.checked.version}.cap`], elsewhere: [] }; return window.mockStaged;
+      case "fw_cancel": window.mockStaged = { flag: false, files: [], elsewhere: [] }; return window.mockStaged;
       case "plugin:dialog|open": return "D:\\Profiles\\oc200co.CMO";
       case "cmo_open": {
         const mags = [30, 30, 30, 30, 26, 26, 26, 26, 25, 15, 30, 15, 5, 0, 20, 26];
