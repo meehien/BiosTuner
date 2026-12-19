@@ -281,7 +281,7 @@ struct FwStatus {
 #[tauri::command]
 fn fw_status(st: State<'_, AppState>) -> Result<FwStatus, String> {
     let n = nv(&st)?;
-    let (staged, staged_error) = match firmware::staged(n) {
+    let (staged, staged_error) = match sub(&st, "firmware").and_then(|d| firmware::staged(n, &d).map_err(|e| format!("{e:#}"))) {
         Ok(s) => (Some(s), None),
         Err(e) => (None, Some(format!("{e:#}"))),
     };
@@ -368,7 +368,7 @@ fn main() {
                 std::thread::spawn(move || {
                     let st = h.state::<AppState>();
                     let (Ok(n), Ok(dir)) = (crate::nv(&st), sub(&st, "firmware")) else { return };
-                    match firmware::clean_up(n, &dir) {
+                    match firmware::clean_up(n, &dir, &sys::system().bios) {
                         Ok(Some(c)) => *st.cleanup.lock().unwrap() = Some(Ok(c)),
                         Ok(None) => {}
                         Err(e) => *st.cleanup.lock().unwrap() = Some(Err(format!("{e:#}"))),

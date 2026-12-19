@@ -113,8 +113,8 @@ fn run() -> Result<()> {
     // After a restart: remove what a staged BIOS update left (only when BiosTuner staged one and nothing is pending).
     if nv_dir.is_none() && paths::sub("firmware").is_ok_and(|d| firmware::marker(&d).is_some()) {
         let nv = nvram(&nv_dir)?;
-        match firmware::clean_up(nv.as_ref(), &paths::sub("firmware")?) {
-            Ok(Some(c)) => eprintln!("BIOS update clean-up: removed {:?}; BootNext cleared: {}{}", c.removed, c.boot_next_cleared, c.waiting.map(|w| format!("; {w}")).unwrap_or_default()),
+        match firmware::clean_up(nv.as_ref(), &paths::sub("firmware")?, &system.bios) {
+            Ok(Some(c)) => eprintln!("BIOS {} installed: removed {:?}{}", c.installed, c.removed, c.waiting.map(|w| format!("; {w}")).unwrap_or_default()),
             Ok(None) => {}
             Err(e) => eprintln!("BIOS update clean-up failed: {e:#}"),
         }
@@ -281,7 +281,7 @@ fn run() -> Result<()> {
                 Some("status") => {
                     let nv = nvram(&nv_dir)?;
                     println!("OsIndications 0x{:x}", firmware::os_indications(nv.as_ref())?);
-                    println!("staged: {:?}", firmware::staged(nv.as_ref())?);
+                    println!("staged: {:?}", firmware::staged(nv.as_ref(), &paths::sub("firmware")?)?);
                     println!("last capsule: {:?}", firmware::last_result(nv.as_ref())?);
                     println!("BitLocker on the system drive: {}", match biostuner_core::sys::bitlocker_on() { Some(true) => "on", Some(false) => "off or suspended", None => "unknown" });
                 }

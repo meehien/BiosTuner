@@ -1,5 +1,14 @@
 # BiosTuner features
 
+## 0.4.0 (#7)
+- BIOS update through ASUS EZ Flash 3: one copy of ASUS's .CAP, under ASUS's file name, in \BiosTuner on the EFI
+  system partition of the firmware's boot option; "Restart into the BIOS"; the user selects the file in Tool › ASUS EZ
+  Flash 3 Utility, which checks ASUS's signature and flashes. Once Windows runs on the new version, the app and the CLI
+  remove the file. No capsule on disk, no BootNext, nothing armed in NVRAM; leftovers of the capsule-on-disk staging
+  (0.3.1-0.3.3) are listed and removed. Why: BIOS 1805's capsule-on-disk route opens EZ Flash without an image, and a
+  self-flashing boot needs UpdateCapsule (kernel only, or a Microsoft-signed firmware package) or AMI's SMM flash
+  interface (kernel driver).
+
 ## 0.3.3 (#6)
 - Nothing changes size by itself: setting help and release notes stay at two lines (click "more" to read on, no
   growth on hover); each setting keeps one status line under its control for the range, the value being replaced or

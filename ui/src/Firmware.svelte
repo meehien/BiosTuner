@@ -1,6 +1,7 @@
 <script>
-  // BIOS update: ASUS's versions for this board, download and check (SHA-256 from ASUS, capsule header, board),
-  // then "capsule on disk": the firmware flashes it at the next restart and reports the result.
+  // BIOS update: ASUS's versions for this board, download and check (SHA-256 from ASUS, capsule header, board), then
+  // one copy of the file in \BiosTuner on the firmware's EFI system partition and a restart into the BIOS, where the
+  // user selects it in ASUS EZ Flash 3 (Tool menu). Windows gives programs no way to make the firmware flash by itself.
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
@@ -60,15 +61,16 @@
     try { await invoke("fw_cancel"); await loadStatus(); } catch (e) { onerror(String(e)); }
   }
   const fwTarget = $derived(status?.staged?.target);
-  const staged = $derived(status?.staged?.flag && status?.staged?.files?.length);
-  const stagedVersion = $derived(status?.staged?.files?.[0]?.replace(/^BiosTuner-/, "").replace(/\.cap$/i, "") ?? "");
+  const staged = $derived(!!status?.staged?.version && status?.staged?.files?.some((f) => f.startsWith("\\BiosTuner\\")));
+  const stagedVersion = $derived(status?.staged?.version ?? "");
+  const stagedFile = $derived(status?.staged?.files?.find((f) => f.startsWith("\\BiosTuner\\")) ?? "");
   const shown = $derived((releases ?? []).filter((r, k) => showAll || k < 6 || r.version === installed));
   const pct = $derived(progress && progress[1] ? Math.round((100 * progress[0]) / progress[1]) : null);
 </script>
 
 <div class="page">
   <div class="pagehead">
-    <div><h1>BIOS update</h1><div class="sub">ASUS’s BIOS versions for the {info?.system?.board}, flashed by the firmware itself at the next restart</div></div>
+    <div><h1>BIOS update</h1><div class="sub">ASUS’s BIOS versions for the {info?.system?.board}, flashed with ASUS EZ Flash 3 after a restart into the BIOS</div></div>
     <button class="btn" onclick={() => { loadList(); loadStatus(); }}><Icon name="restart" size={14} />Check again</button>
   </div>
 
@@ -79,36 +81,41 @@
       <div class="kv">
         <span>Settings catalogues</span><span>{info?.catalogues?.join(", ")}</span>
         <span>BitLocker</span><span>{status?.bitlocker ?? "–"}</span>
-<span title="The firmware reads \EFI\UpdateCapsule from the partition of BootNext's boot option, else of the first BootOrder option on an EFI system partition">Update read from</span><span title={fwTarget ? `${fwTarget.option.name} via ${fwTarget.via}` : ""}>{fwTarget ? `${fwTarget.option.description}, ${fwTarget.location}` : "–"}</span>
+<span title="The EFI system partition of the firmware's boot option (BootNext, else the first BootOrder option on an ESP): FAT32, which EZ Flash reads">Update file goes to</span><span title={fwTarget ? `${fwTarget.option.name} via ${fwTarget.via}` : ""}>{fwTarget ? `${fwTarget.option.description}, ${fwTarget.location}` : "–"}</span>
         {#if status?.last}<span>Last update by the firmware</span><span class:okc={status.last.status === 0} class:badc={status.last.status !== 0}>{status.last.status_text}</span><span>When</span><span>{status.last.processed} UTC</span>{/if}
       </div>
     </section>
     <section class="card" class:ready={staged}>
-      <h3><Icon name="restart" size={14} />Next restart</h3>
+      <h3><Icon name="restart" size={14} />Ready to flash</h3>
       {#if !status}
         <div class="big muted">Checking…</div>
         <div class="note">Reading the firmware’s update state.</div>
       {:else if staged}
-        <div class="big pend">Installs BIOS {stagedVersion}</div>
-        <div class="note">The capsule is in \EFI\UpdateCapsule on {status.staged.target?.location ?? "the EFI system partition"} (boot option “{status.staged.target?.option?.description}”{status.staged.boot_next ? `, pinned with BootNext = ${status.staged.boot_next}` : ""}), where the firmware looks, and the firmware is told to flash it. After the restart BiosTuner removes whatever is left. The screen stays dark or shows ASUS’s progress for a few minutes; keep the power on.</div>
-        <div class="acts"><button class="btn primary" onclick={() => onrestart(false)}><Icon name="restart" size={14} />Restart now</button><button class="btn" onclick={cancel}>Cancel the update</button></div>
+        <div class="big pend">BIOS {stagedVersion}</div>
+        <ol class="steps">
+          <li>Restart into the BIOS (button below).</li>
+          <li>Open <b>Tool › ASUS EZ Flash 3 Utility</b>.</li>
+          <li>Choose <b>{status.staged.target?.location}</b> (the EFI partition of “{status.staged.target?.option?.description}”) and the file <b class="mono">{stagedFile}</b>.</li>
+          <li>EZ Flash checks ASUS’s signature and flashes, then switches the PC off: press the power button. Keep the power on while it flashes.</li>
+        </ol>
+        <div class="acts"><button class="btn primary" onclick={() => onrestart(true)}><Icon name="restart" size={14} />Restart into the BIOS</button><button class="btn" onclick={cancel}>Remove the file</button></div>
       {:else if status?.staged_error}
         <div class="note">{status.staged_error}</div>
       {:else}
-        <div class="big muted">Nothing to install</div>
-        <div class="note">Download and check a version below; then it can be installed at the next restart.</div>
+        <div class="big muted">Nothing prepared</div>
+        <div class="note">Download and check a version below; BiosTuner then puts the file where EZ Flash finds it.</div>
       {/if}
     </section>
   </div>
 
-  {#if status?.cleanup && (status.cleanup.removed.length || status.cleanup.boot_next_cleared || status.cleanup.waiting)}
-    <div class="banner info"><Icon name="check" /><div><b>Cleaned up after the update’s restart:</b>
-      {status.cleanup.removed.length ? `removed ${status.cleanup.removed.join(", ")}` : "no capsule was left"}{status.cleanup.boot_next_cleared ? "; BootNext removed" : ""}.{#if status.cleanup.waiting} {status.cleanup.waiting}.{/if}</div></div>
+  {#if status?.cleanup}
+    <div class="banner info"><Icon name="check" /><div><b>BIOS {status.cleanup.installed} is installed.</b>
+      {status.cleanup.removed.length ? `Removed ${status.cleanup.removed.join(", ")}.` : "No file was left."}{#if status.cleanup.waiting} {status.cleanup.waiting}.{/if}</div></div>
   {:else if status?.cleanup_error}
-    <div class="banner"><Icon name="warn" /><div><b>The clean-up after the update’s restart failed:</b> {status.cleanup_error}</div></div>
+    <div class="banner"><Icon name="warn" /><div><b>Removing the update file failed:</b> {status.cleanup_error}</div></div>
   {/if}
-  {#if status?.staged?.elsewhere?.length}
-    <div class="banner warn"><Icon name="warn" /><div><b>Old BiosTuner capsules on another EFI system partition, where the firmware does not look:</b> {status.staged.elsewhere.join(", ")}. Installing or cancelling removes them.</div></div>
+  {#if status?.staged?.elsewhere?.length || status?.staged?.old_request}
+    <div class="banner warn"><Icon name="warn" /><div><b>Left from earlier attempts:</b> {[...(status.staged.elsewhere ?? []), ...(status.staged.old_request ? ["the capsule-on-disk request in OsIndications"] : [])].join(", ")}. Preparing an update or “Remove the file” clears them.</div></div>
   {/if}
 
   {#if checked}
@@ -122,7 +129,7 @@
       </div>
       <div class="mono small muted">{checked.sha256}</div>
       {#each checked.notes as n}<div class="small badc">{n}</div>{/each}
-      {#if ok}<div class="acts"><button class="btn primary" onclick={() => (confirm = checked)} disabled={!!busy}>Install at the next restart…</button><button class="btn ghost" onclick={() => (checked = null)}>Not now</button></div>{/if}
+      {#if ok}<div class="acts"><button class="btn primary" onclick={() => (confirm = checked)} disabled={!!busy}>Prepare for EZ Flash…</button><button class="btn ghost" onclick={() => (checked = null)}>Not now</button></div>{/if}
     </div>
   {/if}
 
@@ -163,16 +170,16 @@
 {#if confirm}
   <div class="scrim" role="presentation" onclick={(e) => { if (e.target === e.currentTarget) confirm = null; }}>
     <div class="dialog" role="dialog" aria-modal="true">
-      <h3>Install BIOS {confirm.version} at the next restart?</h3>
+      <h3>Prepare BIOS {confirm.version} for EZ Flash?</h3>
       <ul>
         <li>BiosTuner saves a snapshot and a profile “Before BIOS {confirm.version}” of the current settings first.</li>
-        <li>The capsule goes to {status?.staged?.target ? `${status.staged.target.location} (boot option “${status.staged.target.option.description}”)` : "the EFI system partition"}: the firmware reads updates from the partition of BootNext’s boot option, else of its first boot option. BootNext is set to that option, so the restart uses it even if the boot order changes. If that disk is missing at the restart, nothing is flashed; BiosTuner removes the capsule and BootNext at its next start.</li>
+        <li>One copy of ASUS’s file goes to \BiosTuner on {status?.staged?.target ? `${status.staged.target.location} (the EFI partition of “${status.staged.target.option.description}”)` : "the EFI system partition"}. Nothing else changes until you flash it yourself in EZ Flash; “Remove the file” undoes it, and it is removed once Windows runs on BIOS {confirm.version}.</li>
         <li>A BIOS update sets every setting back to its default. AMD Overclocking and Setup settings come back with the profile{info?.catalogues?.includes(confirm.version) ? "" : " once BiosTuner has this version’s catalogue"}; Ai Tweaker settings (LLC, VRM, voltages) come back by loading your .CMO in the BIOS (Tool › ASUS User Profile).</li>
-        <li>If BitLocker protects the system drive, it is suspended for this one restart (the update changes what the TPM measures) and resumes by itself.</li>
-        <li>The firmware checks ASUS’s signature before flashing. Keep the PC powered until Windows is back.</li>
+        <li>If BitLocker protects the system drive, it is suspended until the next Windows restart (flashing changes what the TPM measures) and resumes by itself. Windows Hello may ask you to set up your PIN again after a BIOS update.</li>
+        <li>EZ Flash checks ASUS’s signature before flashing. Keep the PC powered until it switches itself off.</li>
         {#if vnum(confirm.version) < vnum(installed)}<li class="badc">This is older than the installed BIOS {installed}.</li>{/if}
       </ul>
-      <div class="actions"><button class="btn" onclick={() => (confirm = null)}>Cancel</button><button class="btn primary" onclick={stage}>Install at the next restart</button></div>
+      <div class="actions"><button class="btn" onclick={() => (confirm = null)}>Cancel</button><button class="btn primary" onclick={stage}>Prepare</button></div>
     </div>
   </div>
 {/if}
@@ -194,6 +201,8 @@
   .kv > :nth-child(even) { text-align: right; }
   .note { font-size: 12px; color: var(--muted); line-height: 1.5; }
   .acts { display: flex; gap: 8px; margin-top: 4px; }
+  .steps { margin: 0; padding-left: 18px; font-size: 12px; color: var(--text); line-height: 1.6; }
+  .steps b { color: var(--strong); font-weight: 600; }
   .okc { color: var(--ok) !important; }
   .badc { color: var(--bad) !important; }
   .checked { border: 1px solid #2f6b45; border-radius: 8px; padding: 12px 16px; display: flex; flex-direction: column; gap: 6px; background: #1e2620; }
