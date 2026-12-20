@@ -1,0 +1,79 @@
+// GarminSync's design system: VS Code "Dark Modern" colours; Windows 11 metrics: 32 px title bar, 46x32 caption
+// buttons, 8 px spacing grid, 4-6 px corner radius. BiosTuner adds the landscape layout (sidebar, content, changes
+// panel) and form controls. The sizes are the ones of the Tauri UI (ui/src/app.css at tag v0.8.4).
+
+export global C {
+    out property <color> title: #181818;
+    out property <color> side: #181818;
+    out property <color> bg: #1f1f1f;
+    out property <color> panel: #252526;
+    out property <color> panel2: #2a2a2b;
+    out property <color> hover: #2a2d2e;
+    out property <color> line: #2b2b2b;
+    out property <color> line2: #3c3c3c;
+    out property <color> text: #cccccc;
+    out property <color> strong: #e7e7e7;
+    out property <color> muted: #9d9d9d;
+    out property <color> faint: #6f6f6f;
+    out property <color> accent: #0078d4;
+    out property <color> accent2: #4daafc;
+    out property <color> accent-bg: #04395e;
+    out property <color> ok: #73c991;
+    out property <color> warn: #cca700;
+    out property <color> bad: #f14c4c;
+    out property <color> pending: #e2c08d;
+    out property <color> neg: #4daafc;
+    out property <color> pos: #e8a23a;
+    out property <color> btn: #313131;
+    out property <color> btn-hover: #3a3a3a;
+    out property <string> mono: "Consolas";
+}
+
+// The hover tip of the window (the title attribute of the web UI): one at a time, drawn above everything.
+export global Tip {
+    in-out property <string> text;
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <bool> shown;
+}
+
+// An icon from icons.slint: stroke paths on a 16x16 grid.
+export component Icon inherits Path {
+    in property <string> d;
+    in property <length> size: 16px;
+    in property <color> color: C.text;
+    in property <brush> fill-color: transparent;
+    width: size;
+    height: size;
+    viewbox-width: 16;
+    viewbox-height: 16;
+    commands: d;
+    stroke: color;
+    stroke-width: 1px * size / 16px;
+    fill: fill-color;
+}
+
+// Shows `tip` near the pointer after it rests on `area` for 0.6 s; hides it when the pointer leaves.
+export component TipOn {
+    in property <string> tip;
+    in property <bool> hover;
+    in property <length> at-x;
+    in property <length> at-y;
+    width: 0;
+    height: 0;
+    Timer {
+        interval: 600ms;
+        running: root.hover && root.tip != "" && !(Tip.shown && Tip.text == root.tip);
+        triggered => {
+            Tip.text = root.tip;
+            Tip.x = root.at-x;
+            Tip.y = root.at-y;
+            Tip.shown = true;
+        }
+    }
+    changed hover => {
+        if (!self.hover && Tip.text == root.tip) {
+            Tip.shown = false;
+        }
+    }
+}

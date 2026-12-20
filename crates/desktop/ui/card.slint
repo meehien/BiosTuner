@@ -1,0 +1,349 @@
+// One overview card (size B): title row, headline (label, big value, caption), the details as one group centred
+// between the headline and the footer, and a footer line. Every size comes from the properties at the top, so all
+// cards share one layout; src/app.rs computes the card heights from the same numbers.
+
+import { C, Icon, TipOn } from "theme.slint";
+import { CardData, KV, Seg, Bar } from "types.slint";
+import { IconBtn, Link } from "widgets.slint";
+
+component CoRow inherits Rectangle {
+    in property <string> name;
+    in property <[Bar]> bars;
+    in property <bool> pend;
+    height: 52px;
+    Text { x: 0; y: 19px; text: name; font-size: 10px; color: C.faint; }
+    property <length> cell: (root.width - 32px) / max(1, bars.length);
+    for b[i] in bars: Rectangle {
+        x: 32px + i * cell;
+        width: cell;
+        // track, zero line and bar
+        Rectangle {
+            x: (parent.width - 3px) / 2;
+            y: 0;
+            width: 3px;
+            height: 24px;
+            border-radius: 2px;
+            background: #1d1d1d;
+            if b.frac != 0: Rectangle {
+                width: 3px;
+                border-radius: 2px;
+                height: abs(b.frac) * 12px;
+                y: b.frac < 0 ? 12px : 12px - self.height;
+                background: b.frac < 0 ? C.neg : C.pos;
+            }
+        }
+        Rectangle { x: (parent.width - 17px) / 2; y: 12px; width: 17px; height: 1px; background: C.line2; }
+        Text {
+            y: 27px;
+            width: parent.width;
+            horizontal-alignment: center;
+            text: b.v;
+            font-size: 11px;
+            font-weight: 600;
+            color: root.pend ? C.pending : b.frac < 0 ? C.neg : b.frac > 0 ? C.pos : C.muted;
+        }
+        Text { y: 41px; width: parent.width; horizontal-alignment: center; text: b.k; font-size: 9.5px; color: C.faint; }
+        ta := TouchArea { }
+        TipOn { tip: "Core " + b.k + ": " + b.v; hover: ta.has-hover; at-x: ta.absolute-position.x + ta.mouse-x; at-y: ta.absolute-position.y + 54px; }
+    }
+}
+
+export component Card inherits Rectangle {
+    in property <CardData> c;
+    // A card is being moved (cursor "grabbing" everywhere on the grid).
+    in property <bool> dragging;
+    callback press(length, length);
+    callback drag(length, length);
+    callback release();
+    callback open();
+    callback remove();
+    callback act();
+    callback list-click(int);
+    callback more();
+
+    // size B
+    property <length> pad-x: 12px;
+    property <length> pad-t: 9px;
+    property <length> title-h: 18px;
+    property <length> indent: 21px;
+    property <length> block: 8px;
+    property <length> lbl-h: 15px;
+    property <length> big-h: 24px;
+    property <length> row-h: 15px;
+    property <length> row-gap: 2px;
+    property <length> foot-h: 28px;
+
+    width: c.w;
+    height: c.h;
+    x: c.x;
+    y: c.y;
+    background: C.panel;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: c.lifted ? C.accent2 : C.line2;
+    drop-shadow-blur: c.lifted ? 28px : 0;
+    drop-shadow-offset-y: c.lifted ? 14px : 0;
+    drop-shadow-color: #0000008c;
+    opacity: c.lifted ? 0.96 : 1;
+    clip: true;
+    accessible-role: groupbox;
+    accessible-label: c.title;
+
+    hover := TouchArea { }
+
+    // ---- title row: the grip, the icon and the title are the drag handle.
+    property <length> head-y: pad-t;
+    Icon { x: 1px; y: head-y + 3px; d: "M6 4.6a.6.6 0 1 0 0-1.2a.6.6 0 1 0 0 1.2z M10 4.6a.6.6 0 1 0 0-1.2a.6.6 0 1 0 0 1.2z M6 8.6a.6.6 0 1 0 0-1.2a.6.6 0 1 0 0 1.2z M10 8.6a.6.6 0 1 0 0-1.2a.6.6 0 1 0 0 1.2z M6 12.6a.6.6 0 1 0 0-1.2a.6.6 0 1 0 0 1.2z M10 12.6a.6.6 0 1 0 0-1.2a.6.6 0 1 0 0 1.2z"; size: 12px; color: grip.has-hover ? C.accent2 : C.faint; fill-color: grip.has-hover ? C.accent2 : C.faint; opacity: hover.has-hover || root.dragging ? 1 : 0; }
+    Icon { x: pad-x; y: head-y + 2.5px; d: c.icon; size: 13px; color: C.muted; }
+    title := Text {
+        x: pad-x + indent;
+        y: head-y;
+        height: title-h;
+        width: min(self.preferred-width, root.width - self.x - 120px);
+        vertical-alignment: center;
+        text: c.title;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.66px;
+        color: C.muted;
+        overflow: elide;
+    }
+    if c.src != "": Rectangle {
+        x: title.x + title.width + 8px;
+        y: head-y + 1px;
+        height: 16px;
+        width: srct.preferred-width + 14px;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: C.line2;
+        srct := Text { text: c.src; font-size: 10px; color: C.faint; }
+        sta := TouchArea { }
+        TipOn { tip: c.src-tip; hover: sta.has-hover; at-x: sta.absolute-position.x + sta.mouse-x; at-y: sta.absolute-position.y + 20px; }
+    }
+    grip := TouchArea {
+        x: 0;
+        y: head-y - 3px;
+        width: title.x + title.width;
+        height: title-h + 6px;
+        mouse-cursor: root.dragging ? grabbing : grab;
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                root.press(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            } else if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
+                root.release();
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    TipOn { tip: "Drag to move"; hover: grip.has-hover && !root.dragging; at-x: grip.absolute-position.x + grip.mouse-x; at-y: grip.absolute-position.y + 26px; }
+    // Open, then the close button in its own slot at the right edge (shown while the pointer is over the card).
+    if c.has-open: Link {
+        x: root.width - pad-x - 15px - self.preferred-width - 6px;
+        y: head-y;
+        height: title-h;
+        vertical-alignment: center;
+        text: "Open";
+        font-size: 12px;
+        clicked => { root.open(); }
+    }
+    IconBtn {
+        x: root.width - pad-x - 15px;
+        y: head-y;
+        size: 18px;
+        icon-size: 12px;
+        icon: "M4.5 4.5l7 7M11.5 4.5l-7 7";
+        tip: "Remove from the overview";
+        label: "Remove " + c.title + " from the overview";
+        opacity: hover.has-hover && !root.dragging ? 1 : 0;
+        clicked => { root.remove(); }
+    }
+
+    // ---- headline
+    property <length> body-x: pad-x + indent;
+    property <length> body-w: root.width - body-x - pad-x;
+    property <length> hl-y: pad-t + title-h + block;
+    property <length> hl-bottom: c.has-head ? hl-y + lbl-h + big-h + (c.cap != "" ? lbl-h : 0) : pad-t + title-h;
+    if c.has-head: Text {
+        x: body-x;
+        y: hl-y;
+        width: body-w;
+        height: lbl-h;
+        text: c.label;
+        font-size: 11px;
+        color: C.muted;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    if c.has-head: HorizontalLayout {
+        x: body-x;
+        y: hl-y + lbl-h;
+        width: body-w;
+        height: big-h;
+        spacing: 5px;
+        alignment: start;
+        bigt := Text {
+            text: c.big;
+            font-size: 20px;
+            font-weight: 600;
+            color: c.pend ? C.pending : C.strong;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if c.unit != "": Text {
+            text: c.unit;
+            font-size: 12px;
+            color: C.muted;
+            vertical-alignment: center;
+        }
+    }
+    if c.has-head && c.cap != "": Text {
+        x: body-x;
+        y: hl-y + lbl-h + big-h;
+        width: body-w;
+        height: lbl-h;
+        text: c.cap;
+        font-size: 11px;
+        color: C.muted;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+
+    // ---- details: rows, the Curve Optimizer bars or a list, centred between the headline and the footer
+    property <length> space: root.height - foot-h - hl-bottom;
+    property <length> rows-h: c.rows.length * row-h + max(0, c.rows.length - 1) * row-gap;
+    property <length> co-h: c.co ? (c.co-wide ? 52px : 110px) : 0;
+    property <length> group-h: c.list.length > 0 || c.more > 0 ? (c.list.length + (c.more > 0 ? 1 : 0)) * (row-h + row-gap) - row-gap : rows-h + co-h + (c.rows.length > 0 && c.co ? block : 0);
+    property <length> group-y: hl-bottom + max(block, (space - group-h) / 2);
+    for r[i] in c.rows: Rectangle {
+        x: body-x;
+        y: group-y + i * (row-h + row-gap);
+        width: body-w;
+        height: row-h;
+        property <length> vw: min(rv.preferred-width, body-w - 40px);
+        rk := Text {
+            x: 0;
+            width: parent.width - parent.vw - 16px;
+            text: r.k;
+            font-size: 12px;
+            color: C.muted;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        rv := Text {
+            x: parent.width - parent.vw;
+            width: parent.vw;
+            text: r.v;
+            font-size: 12px;
+            color: r.pend ? C.pending : C.text;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        rta := TouchArea { }
+        TipOn { tip: r.tip; hover: rta.has-hover; at-x: rta.absolute-position.x + rta.mouse-x; at-y: rta.absolute-position.y + 18px; }
+    }
+    if c.co && !c.co-wide: VerticalLayout {
+        x: body-x;
+        y: group-y + (c.rows.length > 0 ? rows-h + block : 0);
+        width: body-w;
+        spacing: 6px;
+        CoRow { name: "CCD0"; bars: c.ccd0; pend: c.co-pend; }
+        CoRow { name: "CCD1"; bars: c.ccd1; pend: c.co-pend; }
+    }
+    if c.co && c.co-wide: HorizontalLayout {
+        x: body-x;
+        y: group-y + (c.rows.length > 0 ? rows-h + block : 0);
+        width: body-w;
+        height: 52px;
+        spacing: 16px;
+        CoRow { name: "CCD0"; bars: c.ccd0; pend: c.co-pend; }
+        CoRow { name: "CCD1"; bars: c.ccd1; pend: c.co-pend; }
+    }
+    for r[i] in c.list: Rectangle {
+        x: body-x;
+        y: group-y + i * (row-h + row-gap);
+        width: body-w;
+        height: row-h;
+        property <length> vw: min(lv.preferred-width, body-w * 0.6);
+        Text {
+            x: 0;
+            width: parent.width - parent.vw - 16px;
+            text: r.k;
+            font-size: 12px;
+            color: lta.has-hover ? C.strong : C.text;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        lv := Text {
+            x: parent.width - parent.vw;
+            width: parent.vw;
+            text: r.v;
+            font-size: 12px;
+            color: lta.has-hover ? C.strong : C.text;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        lta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.list-click(i); }
+        }
+        TipOn { tip: r.tip; hover: lta.has-hover; at-x: lta.absolute-position.x + lta.mouse-x; at-y: lta.absolute-position.y + 18px; }
+    }
+    if c.more > 0: Link {
+        x: body-x;
+        y: group-y + c.list.length * (row-h + row-gap);
+        height: row-h;
+        vertical-alignment: center;
+        text: "+" + c.more + " more";
+        clicked => { root.more(); }
+    }
+
+    // ---- footer, aligned to the icon
+    Rectangle { x: 0; y: root.height - foot-h; height: 1px; background: C.line; }
+    HorizontalLayout {
+        x: pad-x;
+        y: root.height - foot-h;
+        width: root.width - 2 * pad-x;
+        height: foot-h;
+        spacing: 0;
+        if c.dot != "": VerticalLayout {
+            alignment: center;
+            padding-right: 8px;
+            Rectangle { width: 6px; height: 6px; border-radius: 3px; background: c.dot == "ok" ? C.ok : C.warn; }
+        }
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            alignment: start;
+            for s in c.foot: Text {
+                text: s.t;
+                font-size: 11.5px;
+                font-weight: s.b ? 600 : 400;
+                color: s.b ? C.text : C.muted;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        if c.act-label != "": Link {
+            text: c.act-label;
+            font-size: 12px;
+            vertical-alignment: center;
+            clicked => { root.act(); }
+        }
+        if c.act-icon != "": VerticalLayout {
+            alignment: center;
+            IconBtn {
+                size: 20px;
+                icon-size: 12px;
+                icon: c.act-icon;
+                tip: c.act-tip;
+                enabled: !c.act-busy;
+                clicked => { root.act(); }
+            }
+        }
+    }
+}

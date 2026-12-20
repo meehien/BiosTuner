@@ -1,0 +1,392 @@
+// The app's controls, drawn like the CSS classes of the Tauri UI (.btn, .iconbtn, .link, .chip, .n, .toggle, .seg,
+// select.input, .input).
+
+import { C, Icon, TipOn } from "theme.slint";
+
+// .btn: 28 px (24 small), 12 px text, an optional icon before it. kind: "" | "primary" | "danger" | "ghost".
+export component Btn inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <string> kind;
+    in property <bool> small;
+    in property <bool> enabled: true;
+    in property <bool> on;
+    in property <string> tip;
+    callback clicked;
+    height: small ? 24px : 28px;
+    min-width: lay.preferred-width;
+    preferred-width: lay.preferred-width;
+    horizontal-stretch: 0;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: kind == "primary" ? C.accent : kind == "danger" ? #a1260d : kind == "ghost" ? transparent : on ? #1b4f7a : C.line2;
+    background: kind == "primary" ? (ta.has-hover && enabled ? #026ec1 : C.accent)
+        : kind == "danger" ? (ta.has-hover && enabled ? #c42b1c : #a1260d)
+        : kind == "ghost" ? (ta.has-hover && enabled ? C.hover : transparent)
+        : (ta.has-hover && enabled ? C.btn-hover : C.btn);
+    opacity: enabled ? 1 : 0.5;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { if (enabled) { clicked(); } }
+    property <color> fg: kind == "primary" || kind == "danger" ? white : kind == "ghost" ? (ta.has-hover ? C.text : C.muted) : on ? C.accent2 : C.text;
+    lay := HorizontalLayout {
+        padding-left: small ? 8px : 12px;
+        padding-right: small ? 8px : 12px;
+        spacing: 6px;
+        alignment: center;
+        if icon != "": VerticalLayout {
+            alignment: center;
+            Icon { d: icon; size: 14px; color: fg; }
+        }
+        Text { text: root.text; font-size: 12px; color: fg; vertical-alignment: center; }
+    }
+    ta := TouchArea {
+        mouse-cursor: enabled ? pointer : default;
+        clicked => { if (enabled) { root.clicked(); } }
+    }
+    TipOn { tip: root.tip; hover: ta.has-hover; at-x: ta.absolute-position.x + ta.mouse-x; at-y: ta.absolute-position.y + root.height + 4px; }
+}
+
+// .iconbtn: a square button with an icon only.
+export component IconBtn inherits Rectangle {
+    in property <string> icon;
+    in property <length> size: 28px;
+    in property <length> icon-size: 14px;
+    in property <string> tip;
+    in property <string> label: tip;
+    in property <bool> enabled: true;
+    in property <color> icon-color: C.muted;
+    in property <color> hover-color: C.text;
+    out property <bool> has-hover: ta.has-hover;
+    in property <color> hover-bg: C.hover;
+    callback clicked;
+    width: size;
+    height: size;
+    border-radius: 4px;
+    background: ta.has-hover && enabled ? hover-bg : transparent;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { if (enabled) { clicked(); } }
+    Icon { d: icon; size: icon-size; color: ta.has-hover && enabled ? hover-color : icon-color; opacity: enabled ? 1 : 0.5; }
+    ta := TouchArea {
+        mouse-cursor: enabled ? pointer : default;
+        clicked => { if (enabled) { root.clicked(); } }
+    }
+    TipOn { tip: root.tip; hover: ta.has-hover; at-x: ta.absolute-position.x + ta.mouse-x; at-y: ta.absolute-position.y + root.height + 4px; }
+}
+
+// .link: blue text, underlined on hover.
+export component Link inherits Text {
+    in property <string> tip;
+    callback clicked;
+    color: C.accent2;
+    font-size: 12px;
+    accessible-role: button;
+    accessible-label: self.text;
+    accessible-action-default => { clicked(); }
+    Rectangle {
+        y: parent.height - 2px;
+        height: 1px;
+        background: ta.has-hover ? C.accent2 : transparent;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    TipOn { tip: root.tip; hover: ta.has-hover; at-x: ta.absolute-position.x + ta.mouse-x; at-y: ta.absolute-position.y + root.height + 4px; }
+}
+
+// .chip: a small rounded label. kind: "" | "ok" | "warn" | "bad" | "info" | "pend".
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <string> kind;
+    in property <string> tip;
+    in property <length> font-size: 11px;
+    height: 18px;
+    width: t.preferred-width + 16px;
+    border-radius: 9px;
+    border-width: 1px;
+    border-color: kind == "ok" ? #2f6b45 : kind == "warn" ? #6b5b00 : kind == "bad" ? #7a2525 : kind == "info" ? #1b4f7a : kind == "pend" ? #6b5a3a : C.line2;
+    t := Text {
+        text: root.text;
+        font-size: root.font-size;
+        color: kind == "ok" ? C.ok : kind == "warn" ? C.warn : kind == "bad" ? C.bad : kind == "info" ? C.accent2 : kind == "pend" ? C.pending : C.muted;
+    }
+    ta := TouchArea { }
+    TipOn { tip: root.tip; hover: ta.has-hover; at-x: ta.absolute-position.x + ta.mouse-x; at-y: ta.absolute-position.y + root.height + 4px; }
+}
+
+// .n: the count of pending changes.
+export component Badge inherits Rectangle {
+    in property <int> n;
+    height: 16px;
+    width: max(16px, t.preferred-width + 10px);
+    border-radius: 8px;
+    background: #6b5a3a;
+    accessible-role: text;
+    accessible-label: n + " changes";
+    t := Text { text: n; font-size: 10px; font-weight: 600; color: white; }
+}
+
+// .toggle: a check box with a label.
+export component Toggle inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> checked;
+    callback toggled(bool);
+    width: tl.preferred-width;
+    height: 18px;
+    accessible-role: checkbox;
+    accessible-checkable: true;
+    accessible-checked: checked;
+    accessible-label: text;
+    accessible-action-default => { checked = !checked; toggled(checked); }
+    tl := HorizontalLayout {
+        spacing: 6px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 14px;
+                height: 14px;
+                border-radius: 3px;
+                border-width: 1px;
+                border-color: root.checked ? C.accent : #6f6f6f;
+                background: root.checked ? C.accent : C.bg;
+                if root.checked: Icon { d: "m3 8.5 3.2 3L13 4.5"; size: 12px; color: white; }
+            }
+        }
+        Text { text: root.text; font-size: 12px; color: C.muted; vertical-alignment: center; }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.checked = !root.checked; root.toggled(root.checked); }
+    }
+}
+
+// .seg: two or three choices side by side.
+export component Seg inherits Rectangle {
+    in property <[string]> options;
+    in property <int> selected;
+    in property <bool> enabled: true;
+    in property <length> h: 28px;
+    in property <bool> fill-bg: true;
+    in property <string> label;
+    callback picked(int);
+    height: h;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: C.line2;
+    clip: true;
+    accessible-role: tab-list;
+    accessible-label: label;
+    HorizontalLayout {
+        padding: 1px;
+        for o[i] in options: Rectangle {
+            property <bool> on: i == root.selected;
+            horizontal-stretch: 1;
+            min-width: t.preferred-width + 20px;
+            background: on ? (enabled ? C.accent-bg : #2f3337) : sta.has-hover && enabled ? C.hover : root.fill-bg ? C.bg : transparent;
+            accessible-role: tab;
+            accessible-label: o;
+            accessible-item-selected: on;
+            accessible-action-default => { if (root.enabled) { root.picked(i); } }
+            if i > 0: Rectangle { x: 0; width: 1px; background: C.line2; }
+            if on && enabled: Rectangle { y: parent.height - 2px; height: 2px; background: C.accent; }
+            t := Text {
+                text: o;
+                font-size: 12px;
+                color: on ? (enabled ? C.strong : C.text) : sta.has-hover && enabled ? C.text : C.muted;
+                overflow: elide;
+                horizontal-alignment: center;
+                width: parent.width - 16px;
+            }
+            sta := TouchArea {
+                mouse-cursor: root.enabled ? pointer : default;
+                clicked => { if (root.enabled) { root.picked(i); } }
+            }
+        }
+    }
+}
+
+// select.input: the current choice and a list that opens below it.
+export component Select inherits Rectangle {
+    in property <[string]> options;
+    in property <int> selected;
+    in property <string> current;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback picked(int);
+    height: 28px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: pop-open ? C.accent : ta.has-hover && enabled ? #4a4a4a : C.line2;
+    background: enabled ? C.bg : transparent;
+    accessible-role: combobox;
+    accessible-label: label;
+    accessible-value: current;
+    in-out property <bool> pop-open;
+    Text {
+        x: 8px;
+        width: parent.width - 34px;
+        text: root.current;
+        color: enabled ? C.strong : C.muted;
+        font-size: 13px;
+        overflow: elide;
+        vertical-alignment: center;
+        height: parent.height;
+    }
+    Icon { x: parent.width - 22px; y: (parent.height - 16px) / 2; d: "M4.5 6.5 8 10l3.5-3.5"; color: C.muted; }
+    ta := TouchArea {
+        mouse-cursor: enabled ? pointer : default;
+        clicked => {
+            if (enabled) {
+                root.pop-open = true;
+                pop.show();
+            }
+        }
+    }
+    pop := PopupWindow {
+        x: 0;
+        y: root.height + 2px;
+        width: root.width;
+        height: min(options.length * 24px + 8px, 320px);
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: C.panel;
+            border-width: 1px;
+            border-color: C.line2;
+            border-radius: 4px;
+            drop-shadow-blur: 12px;
+            drop-shadow-color: #00000080;
+            Flickable {
+                x: 1px;
+                y: 4px;
+                width: parent.width - 2px;
+                height: parent.height - 8px;
+                content-height: options.length * 24px;
+                for o[i] in options: Rectangle {
+                    y: i * 24px;
+                    height: 24px;
+                    background: ota.has-hover ? C.accent-bg : transparent;
+                    Text {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        text: o;
+                        color: i == root.selected ? C.strong : C.text;
+                        font-weight: i == root.selected ? 600 : 400;
+                        overflow: elide;
+                        vertical-alignment: center;
+                        height: parent.height;
+                    }
+                    ota := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.pop-open = false;
+                            pop.close();
+                            root.picked(i);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// .input: one line of text; `commit` when Enter is pressed or the field loses the focus, `cancel` on Escape.
+export component Field inherits Rectangle {
+    in property <string> value;
+    in property <string> placeholder;
+    in property <bool> enabled: true;
+    in property <bool> mono;
+    in property <bool> align-right;
+    in property <bool> align-center;
+    in property <bool> square-right;
+    in property <bool> square-left;
+    in property <color> text-color: C.strong;
+    in property <string> label;
+    in-out property <string> text: value;
+    out property <bool> focused: inp.has-focus;
+    public function focus-input() { inp.focus(); }
+    callback commit(string);
+    callback edited(string);
+    height: 28px;
+    border-radius: square-right || square-left ? 0 : 4px;
+    border-width: 1px;
+    border-color: inp.has-focus ? C.accent : ta.has-hover && enabled ? #4a4a4a : C.line2;
+    background: enabled ? C.bg : transparent;
+    property <bool> dirty;
+    accessible-role: text-input;
+    accessible-label: label;
+    accessible-value: inp.text;
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => { inp.focus(); }
+    }
+    if inp.has-focus: Rectangle {
+        border-width: 1px;
+        border-color: C.accent;
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        border-radius: max(0, parent.border-radius - 1px);
+    }
+    Text {
+        x: 8px;
+        width: parent.width - 16px;
+        height: parent.height;
+        vertical-alignment: TextVerticalAlignment.center;
+        horizontal-alignment: root.align-right ? TextHorizontalAlignment.right : root.align-center ? TextHorizontalAlignment.center : TextHorizontalAlignment.left;
+        text: inp.text == "" && !inp.has-focus ? root.placeholder : "";
+        color: C.faint;
+        font-size: 12px;
+    }
+    inp := TextInput {
+        x: 8px;
+        width: parent.width - 16px;
+        height: parent.height;
+        vertical-alignment: TextVerticalAlignment.center;
+        horizontal-alignment: root.align-right ? TextHorizontalAlignment.right : root.align-center ? TextHorizontalAlignment.center : TextHorizontalAlignment.left;
+        single-line: true;
+        enabled: root.enabled;
+        accessible-role: none;
+        text <=> root.text;
+        color: root.enabled ? root.text-color : C.muted;
+        font-family: root.mono ? C.mono : "";
+        font-size: root.mono ? 12px : 13px;
+        selection-background-color: #264f78;
+        edited => {
+            root.dirty = true;
+            root.edited(self.text);
+        }
+        accepted => {
+            if (root.dirty) {
+                root.dirty = false;
+                root.commit(self.text);
+                root.text = root.value;
+            }
+            self.clear-focus();
+        }
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dirty = false;
+                root.text = root.value;
+                self.clear-focus();
+                return accept;
+            }
+            return reject;
+        }
+        changed has-focus => {
+            if (!self.has-focus && root.dirty) {
+                root.dirty = false;
+                root.commit(self.text);
+                root.text = root.value;
+            }
+        }
+    }
+    // A new value from the program while the field is not being edited replaces the text.
+    changed value => {
+        if (!root.dirty) {
+            root.text = root.value;
+        }
+    }
+}

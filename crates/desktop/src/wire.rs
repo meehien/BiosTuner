@@ -1,0 +1,66 @@
+//! Connects the window's callbacks to the app (src/app.rs): each one changes the app's state, which then renders.
+
+use crate::AppWindow;
+use crate::app::{SeedCmd, with_app};
+
+pub fn wire(ui: &AppWindow) {
+    ui.on_search(|q| with_app(move |a| a.search(&q)));
+    ui.on_load_dialog(|| with_app(|a| a.load_dialog()));
+    ui.on_save_dialog(|| with_app(|a| a.open_save()));
+    ui.on_toggle_changes(|| with_app(|a| a.toggle_changes()));
+    ui.on_nav_go(|k| with_app(move |a| a.nav_go(&k)));
+    ui.on_nav_twist(|k| with_app(move |a| a.nav_twist(&k)));
+    ui.on_set_show_hidden(|v| with_app(move |a| a.set_show_hidden(v)));
+    ui.on_setting_pick(|id, k| with_app(move |a| a.setting_pick(&id, k.max(0) as usize)));
+    ui.on_setting_commit(|id, t| with_app(move |a| a.setting_commit(&id, &t)));
+    ui.on_setting_undo(|id| with_app(move |a| a.setting_undo(&id)));
+    ui.on_setting_reset(|id| with_app(move |a| a.setting_reset(&id)));
+    ui.on_setting_help(|id| with_app(move |a| a.setting_help(&id)));
+    ui.on_setting_path(|id| with_app(move |a| a.setting_path(&id)));
+    ui.on_copy(|t| with_app(move |a| a.api.copy_text(&t)));
+    ui.on_grid_width(|w| with_app(move |a| a.grid_width(w)));
+    ui.on_card_press(|id, x, y| with_app(move |a| a.card_press(&id, x, y)));
+    ui.on_card_drag(|x, y| with_app(move |a| a.card_drag(x, y)));
+    ui.on_card_release(|| with_app(|a| a.card_release()));
+    ui.on_card_open(|id| with_app(move |a| a.card_open(&id)));
+    ui.on_card_remove(|id| with_app(move |a| a.card_remove(&id)));
+    ui.on_card_act(|id| with_app(move |a| a.card_act(&id)));
+    ui.on_card_list(|id, k| with_app(move |a| a.card_list(&id, k.max(0) as usize)));
+    ui.on_card_more(|id| with_app(move |a| a.card_more(&id)));
+    ui.on_add_card(|| with_app(|a| a.add_card()));
+    ui.on_guide_hide(|| with_app(|a| a.guide_hide()));
+    ui.on_pin(|| with_app(|a| a.toggle_pin()));
+    ui.on_set_filter(|v| with_app(move |a| a.set_filter(v)));
+    ui.on_crumb(|k| with_app(move |a| a.nav_go(&k)));
+    ui.on_core_step(|k, d| with_app(move |a| a.core_step(k.max(0) as usize, d as i64)));
+    ui.on_core_commit(|k, t| with_app(move |a| a.core_commit(k.max(0) as usize, &t)));
+    ui.on_copy_ai(|| with_app(|a| a.copy_ai()));
+    ui.on_fw_check(|| with_app(|a| a.fw_check()));
+    ui.on_fw_download(|v| with_app(move |a| a.fw_download(&v)));
+    ui.on_fw_put(|| with_app(|a| a.fw_confirm()));
+    ui.on_fw_not_now(|| with_app(|a| a.fw_not_now()));
+    ui.on_fw_remove(|n| with_app(move |a| a.fw_remove(&n)));
+    ui.on_fw_restart(|| with_app(|a| a.restart_dialog(true)));
+    ui.on_fw_show_all(|| with_app(|a| a.fw_show_all()));
+    ui.on_fw_desc(|v| with_app(move |a| a.fw_desc(&v)));
+    ui.on_profiles_reread(|| with_app(|a| a.reread_profiles()));
+    ui.on_open_cmo(|| with_app(|a| a.open_cmo()));
+    ui.on_open_folder(|n| with_app(move |a| a.open_folder(&n)));
+    ui.on_profile_start(|p| with_app(move |a| a.start_from(SeedCmd::Cmo(p.to_string()))));
+    ui.on_snap_take(|| with_app(|a| a.take_snap()));
+    ui.on_snap_compare(|n| with_app(move |a| a.compare_snap(&n)));
+    ui.on_snap_start(|n| with_app(move |a| a.start_from(SeedCmd::Snapshot(n.to_string()))));
+    ui.on_snap_delete(|n| with_app(move |a| a.delete_snap(&n)));
+    ui.on_snap_dir_change(|| with_app(|a| a.choose_snap_dir()));
+    ui.on_snap_dir_default(|| with_app(|a| a.move_snaps(None)));
+    ui.on_drive_pick(|k| with_app(move |a| a.drive_pick(k.max(0) as usize)));
+    ui.on_catalogue_import(|| with_app(|a| a.import_catalogue()));
+    ui.on_set_guide(|v| with_app(move |a| a.set_guide(v)));
+    ui.on_discard_all(|| with_app(|a| a.discard_all()));
+    ui.on_drop_change(|id| with_app(move |a| a.setting_undo(&id)));
+    ui.on_change_go(|id| with_app(move |a| a.setting_path(&id)));
+    ui.on_dialog_close(|| with_app(|a| a.dialog_close()));
+    ui.on_dialog_action(|s| with_app(move |a| a.dialog_action(&s)));
+    ui.on_dialog_edit(|t| with_app(move |a| a.dialog_edit(&t)));
+    ui.on_dialog_flag(|v| with_app(move |a| a.dialog_flag(v)));
+}

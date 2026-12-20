@@ -1,0 +1,265 @@
+//! The window with the stand-in backend (src/mock.rs) on Slint's testing backend: the checks build/ui-shots.js made in
+//! Chromium for the Tauri UI, written to fail at the first broken promise. Run: cargo test -p biostuner-desktop
+//! --features mock --test ui
+
+use std::sync::Arc;
+
+use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+use slint::ComponentHandle;
+
+use biostuner_desktop::app::{App, PV, install, read_app, with_app};
+use biostuner_desktop::mock::Mock;
+use biostuner_desktop::{AppWindow, wire};
+
+/// A window of `w` x 860 with the mock, loaded and laid out.
+fn open(w: f32, mock: Mock) -> (AppWindow, Arc<Mock>) {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = AppWindow::new().unwrap();
+    let mock = Arc::new(mock);
+    let mut app = App::new(mock.clone(), &ui);
+    app.sync = true;
+    app.now = || 1797689136 + 33 * 3600;
+    install(app);
+    wire::wire(&ui);
+    UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
+    ui.window().set_size(slint::LogicalSize::new(w, 860.0));
+    ui.show().unwrap();
+    with_app(|a| a.start());
+    settle();
+    (ui, mock)
+}
+
+/// Lets the window make its elements and run its change handlers (a new width reaches the program, which fills new
+/// models) until quiet. Drawing makes the elements in the app; here a walk over the tree does.
+fn settle() {
+    UI.with(|u| {
+        for _ in 0..6 {
+            if let Some(ui) = u.borrow().as_ref().and_then(|w: &slint::Weak<AppWindow>| w.upgrade()) {
+                let _ = ElementHandle::find_by_accessible_label(&ui, "\u{0}").count();
+            }
+            slint::platform::update_timers_and_animations();
+            with_app(|_| {});
+        }
+    });
+}
+
+thread_local! {
+    static UI: std::cell::RefCell<Option<slint::Weak<AppWindow>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn one(ui: &AppWindow, label: &str) -> ElementHandle {
+    let all: Vec<_> = ElementHandle::find_by_accessible_label(ui, label).collect();
+    assert!(!all.is_empty(), "nothing labelled {label:?}");
+    all.into_iter().next().unwrap()
+}
+
+fn shown(ui: &AppWindow, label: &str) -> bool {
+    ElementHandle::find_by_accessible_label(ui, label).next().is_some()
+}
+
+fn rect(e: &ElementHandle) -> (f32, f32, f32, f32) {
+    let (p, s) = (e.absolute_position(), e.size());
+    (p.x, p.y, s.width, s.height)
+}
+
+fn click(ui: &AppWindow, label: &str) {
+    one(ui, label).invoke_accessible_default_action();
+    settle();
+}
+
+#[test]
+fn overview_cards_line_up() {
+    let (ui, _) = open(1360.0, Mock::new());
+    assert_eq!(read_app(|a| a.columns()), 3);
+    let cards: Vec<(f32, f32, f32, f32)> = ["BIOS", "CPU", "PBO", "CURVE OPTIMIZER", "MEMORY", "SNAPSHOTS", "PROFILES"]
+        .iter()
+        .map(|t| {
+            let c: Vec<_> = ElementHandle::find_by_accessible_label(&ui, t).filter(|e| e.accessible_role() == Some(AccessibleRole::Groupbox)).collect();
+            assert_eq!(c.len(), 1, "card {t}");
+            rect(&c[0])
+        })
+        .collect();
+    // One row height for all; the cards of a row start at the same y; CO is two cells wide.
+    let h = cards[0].3;
+    assert!(cards.iter().all(|c| (c.3 - h).abs() < 0.5), "heights {cards:?}");
+    assert!((cards[0].1 - cards[2].1).abs() < 0.5 && (cards[3].1 - cards[4].1).abs() < 0.5, "rows {cards:?}");
+    assert!((cards[3].2 - (2.0 * cards[0].2 + 12.0)).abs() < 1.0, "CO width {cards:?}");
+    // The values the cards show.
+    for t in ["47.3 W", "1805", "Advanced", "Per Core", "6000", "oc200co.CMO", "33 h ago", "Disabled", "1817"] {
+        assert!(shown(&ui, t), "{t}");
+    }
+    // Live readings do not change a card's size.
+    with_app(|a| a.on_live(Mock::live()));
+    settle();
+    let again: Vec<_> = ElementHandle::find_by_accessible_label(&ui, "CPU").filter(|e| e.accessible_role() == Some(AccessibleRole::Groupbox)).collect();
+    assert_eq!(rect(&again[0]), cards[1]);
+}
+
+#[test]
+fn two_columns_and_a_pinned_page() {
+    let (ui, mock) = open(1080.0, Mock::new());
+    with_app(|a| a.toggle_changes());
+    settle();
+    with_app(|a| a.toggle_changes());
+    settle();
+    let cols = read_app(|a| a.columns());
+    assert!(cols == 2 || cols == 3, "columns {cols}");
+    with_app(|a| a.nav_go("form:setup/0x2714"));
+    settle();
+    click(&ui, "Pin to overview");
+    assert!(mock.calls.lock().unwrap().overview.as_ref().is_some_and(|o| o["cards"].as_array().unwrap().iter().any(|c| c == "form:setup/0x2714")));
+    with_app(|a| a.nav_go("overview"));
+    settle();
+    // The cards as the window has them (the pinned one is below the visible part of the page).
+    use slint::Model;
+    let cards: Vec<_> = ui.get_cards().iter().collect();
+    let pinned = cards.iter().find(|c| c.title == "AI TWEAKER").expect("the pinned page's card");
+    assert!(cards.iter().all(|c| (c.h - pinned.h).abs() < 0.5), "one row height");
+    use slint::Model as _;
+    assert!(pinned.list.row_count() > 0, "the page's settings are listed");
+}
+
+#[test]
+fn title_bar_buttons() {
+    let (ui, _) = open(1360.0, Mock::new());
+    for w in [1080.0, 1360.0, 1920.0] {
+        ui.window().set_size(slint::LogicalSize::new(w, 860.0));
+        settle();
+        let load = rect(&one(&ui, "Load (now: BIOS 1805)"));
+        let save = rect(&one(&ui, "Save"));
+        let search = rect(&one(&ui, "Search settings"));
+        assert_eq!((load.2, load.3), (96.0, 24.0), "{w}: Load {load:?}");
+        assert_eq!((save.2, save.3), (96.0, 24.0), "{w}: Save {save:?}");
+        assert!(load.0 + 96.0 < save.0 + 0.5, "{w}: Load {load:?} Save {save:?}");
+        assert!(load.0 - (search.0 + search.2) >= 11.5, "{w}: search {search:?} Load {load:?}");
+        assert!(load.0 + load.2 <= w && save.0 + save.2 <= w, "{w}: inside the window: Load {load:?} Save {save:?}");
+    }
+}
+
+#[test]
+fn changing_and_saving_a_setting() {
+    let (ui, mock) = open(1360.0, Mock::new());
+    // PPT Limit on the PBO page: a number in range becomes a pending change.
+    with_app(|a| a.nav_go("form:aod/0x104"));
+    settle();
+    with_app(|a| a.setting_commit("aod/0x9F", "200000"));
+    settle();
+    assert_eq!(read_app(|a| a.pending_list()), vec![("aod/0x9F".to_string(), PV::N(200000))]);
+    assert!(shown(&ui, "1 changes"), "the count on Save");
+    // Out of range: an error, no change.
+    with_app(|a| a.setting_commit("aod/0x9F", "abc"));
+    settle();
+    assert!(shown(&ui, "a whole number"));
+    // Save: the name is checked, the edits go to the backend, the saved file becomes the source.
+    click(&ui, "Save");
+    assert!(shown(&ui, "Save as an ASUS profile"));
+    with_app(|a| a.dialog_edit("oc 230"));
+    settle();
+    with_app(|a| a.dialog_action("save"));
+    settle();
+    assert!(mock.calls.lock().unwrap().written.is_none(), "a name with a space is refused");
+    with_app(|a| a.dialog_edit("oc230"));
+    with_app(|a| a.dialog_action("save"));
+    settle();
+    let w = mock.calls.lock().unwrap().written.clone().expect("written");
+    assert_eq!(w.0, "oc230");
+    assert_eq!(w.1.len(), 1);
+    assert_eq!(w.1[0].value, Some(200000));
+    assert!(read_app(|a| a.pending_list()).is_empty());
+    assert!(shown(&ui, "Saved F:\\oc230.CMO"));
+}
+
+#[test]
+fn ai_tweaker_text_timing() {
+    let (ui, _) = open(1360.0, Mock::new());
+    with_app(|a| a.setting_commit("setup/0x300E", "32"));
+    settle();
+    assert_eq!(read_app(|a| a.pending_list()), vec![("setup/0x300E".to_string(), PV::T("32".into()))]);
+    with_app(|a| a.setting_commit("setup/0x300E", "x"));
+    with_app(|a| a.setting_path("setup/0x300E"));
+    settle();
+    assert!(shown(&ui, "Auto or an integer"));
+}
+
+#[test]
+fn per_core_curve_optimizer() {
+    let (ui, mock) = open(1360.0, Mock::new());
+    let mock_field = |s: &str, f: &str| mock.cat.items.iter().find(|i| i.store.as_deref() == Some(s) && i.field.as_deref() == Some(f)).unwrap().id.clone();
+    // Curve Optimizer = Per Core shows the per-core values (the BIOS hides them otherwise).
+    let mode = mock_field("AodSetupRpl", "AodCurveOptimizer");
+    with_app(move |a| a.set_pending(&mode, Some(PV::N(2))));
+    // The page that holds AMD Overclocking's per-core values.
+    with_app(|a| a.setting_path("aod/percore-sign-0"));
+    settle();
+    assert!(shown(&ui, "Core 15 Curve Optimizer"), "the per-core grid");
+    with_app(|a| a.core_commit(3, "+12"));
+    settle();
+    let p = read_app(|a| a.pending_list());
+    assert!(p.iter().any(|(id, v)| id.contains("-sign-") && *v == PV::N(0)), "{p:?}");
+    assert!(p.iter().any(|(id, v)| id.contains("-magnitude-") && *v == PV::N(12)), "{p:?}");
+    click(&ui, "Core 5 one lower");
+    assert!(read_app(|a| a.pending_list()).len() > p.len());
+}
+
+#[test]
+fn moving_a_card() {
+    let (_ui, mock) = open(1360.0, Mock::new());
+    let before = read_app(|a| a.layout_now());
+    assert_eq!(before["bios"], (0, 0));
+    // Grab the BIOS card's title, move it over PBO's cell: the two swap.
+    with_app(|a| a.card_press("bios", 40.0, 10.0));
+    with_app(|a| a.card_drag(300.0, 60.0));
+    with_app(|a| a.card_drag(560.0, 60.0));
+    settle();
+    with_app(|a| a.card_release());
+    settle();
+    let after = read_app(|a| a.layout_now());
+    assert_eq!(after["bios"], (0, 2));
+    assert_eq!(after["pbo"], (0, 0));
+    assert!(mock.calls.lock().unwrap().overview.is_some());
+    // A small wobble is a click, not a move.
+    with_app(|a| a.card_press("cpu", 300.0, 10.0));
+    with_app(|a| a.card_drag(302.0, 12.0));
+    with_app(|a| a.card_release());
+    settle();
+    assert_eq!(read_app(|a| a.layout_now())["cpu"], (0, 1));
+}
+
+#[test]
+fn bios_update_flow() {
+    let (ui, _) = open(1360.0, Mock::new());
+    with_app(|a| a.nav_go("firmware"));
+    settle();
+    assert!(shown(&ui, "Download and check"));
+    with_app(|a| a.fw_download("1817"));
+    settle();
+    assert!(shown(&ui, "BIOS 1817 passed every check"));
+    with_app(|a| a.fw_confirm());
+    settle();
+    assert!(shown(&ui, "Put BIOS 1817 on F:?"));
+    with_app(|a| a.dialog_action("fwput"));
+    settle();
+    assert!(shown(&ui, "Remove ROG-STRIX-X870-I-GAMING-WIFI-ASUS-1817.CAP"), "the new file on the drive");
+}
+
+#[test]
+fn no_drive_set() {
+    let (ui, _) = open(1360.0, Mock::new().without_drive());
+    click(&ui, "Save");
+    assert!(shown(&ui, "Choose a drive first"));
+}
+
+#[test]
+fn start_from_a_cmo_with_changes_asks_first() {
+    let (ui, _) = open(1360.0, Mock::new());
+    with_app(|a| a.setting_commit("aod/0x9F", "200000"));
+    settle();
+    click(&ui, "Load (now: BIOS 1805)");
+    with_app(|a| a.dialog_action("seed-cmo"));
+    settle();
+    assert!(shown(&ui, "Discard 1 change?"));
+    with_app(|a| a.dialog_action("discard"));
+    settle();
+    assert!(read_app(|a| a.pending_list()).is_empty());
+    assert!(shown(&ui, "Load (now: oc200co.CMO)"));
+}
