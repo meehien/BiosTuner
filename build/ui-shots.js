@@ -48,7 +48,7 @@ const views = [
     await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('Precision Boost Overdrive')");
     const ppt = p.locator('input[aria-label="PPT Limit [mW]"]'); await ppt.fill("230000"); await ppt.press("Enter");
     await p.locator('select[aria-label="Precision Boost Overdrive Scalar"]').selectOption({ label: "8X" });
-    await p.click(".tbtn.write:has-text('Save · 2')"); await p.waitForSelector(".dialog:has-text('Save as an ASUS profile')");
+    await p.click(".tbtn.write:has(.n:text-is('2'))"); await p.waitForSelector(".dialog:has-text('Save as an ASUS profile')");
     await p.waitForSelector(".dialog .btn.primary[disabled]");
     await p.fill('input[aria-label="Profile name"]', "too long a name"); await p.waitForSelector(".dialog .btn.primary[disabled]");
     await p.fill('input[aria-label="Profile name"]', "oc230"); await p.waitForSelector(".dialog .dlgpath:has-text('oc230.CMO')");
@@ -95,7 +95,7 @@ const views = [
     if (await p.locator("aside.changes").count()) throw new Error("the changes panel is still shown");
     await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('Precision Boost Overdrive')");
     const ppt = p.locator('input[aria-label="PPT Limit [mW]"]'); await ppt.fill("230000"); await ppt.press("Enter");
-    await p.waitForSelector(".tbtn.write:not([disabled]):has-text('Save · 1')");
+    await p.waitForSelector(".tbtn.write:not([disabled]):has(.n:text-is('1'))");
     await p.waitForSelector('.tbtn[aria-label="Show the changes"] .n');
     if (await p.evaluate(() => window.mockHidden) !== true) throw new Error("hidden state not saved");
   }],
@@ -237,7 +237,20 @@ const views = [
       const [l, s, r] = [await p.locator(".titlebar .app").boundingBox(), await p.locator(".titlebar .search").boundingBox(), await p.locator(".titlebar .seedchip").boundingBox()];
       if (s.x - (l.x + l.width) < 11.5 || r.x - (s.x + s.width) < 11.5) throw new Error(`${width}: search ${s.x}-${s.x + s.width}, title ends ${l.x + l.width}, Load starts ${r.x}`);
     }
-    if ((await p.locator(".tbtn.write").innerText()).trim() !== "Save") throw new Error("Save label");
+    if ((await p.locator(".tbtn.write span").innerText()).trim() !== "Save") throw new Error("Save label");
+    // Load and Save have one size, and the icon and label of each sit in the middle as a group.
+    for (const width of [1080, 1360]) {
+      await p.setViewportSize({ width, height: 800 });
+      const boxes = [];
+      for (const b of [".titlebar .seedchip", ".titlebar .tbtn.write"]) {
+        const box = await p.locator(b).boundingBox(), svg = await p.locator(`${b} svg`).boundingBox(), span = await p.locator(`${b} span`).boundingBox();
+        const left = svg.x - box.x, right = box.x + box.width - (span.x + span.width);
+        if (Math.abs(left - right) > 1.5) throw new Error(`${b}: content off centre, ${left} left and ${right} right`);
+        if (Math.abs((svg.y + svg.height / 2) - (span.y + span.height / 2)) > 1.5) throw new Error(`${b}: icon and label not on one line`);
+        boxes.push(box);
+      }
+      if (Math.abs(boxes[0].width - boxes[1].width) > 0.5 || Math.abs(boxes[0].height - boxes[1].height) > 0.5) throw new Error(`Load ${boxes[0].width}x${boxes[0].height}, Save ${boxes[1].width}x${boxes[1].height}`);
+    }
   }],
   ["27-card-grid", async (p) => {
     // The card layout's promises, at three and at two columns, with a pinned page: every card the same height, cards
