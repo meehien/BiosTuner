@@ -146,7 +146,7 @@
   // settings.json as { cards: [ids], layouts: { "<columns>": { id: [row, col] } } }, one layout per column count.
   const CARDS = { bios: "BIOS", cpu: "CPU", pbo: "PBO", co: "Curve Optimizer", memory: "Memory", snapshots: "Snapshots", profiles: "Profiles" };
   const DEFAULT_CARDS = Object.keys(CARDS);
-  const wideCard = () => false;        // every card takes one cell (layout.js supports two-cell cards)
+  const wideCard = (id) => id === "co";   // the Curve Optimizer takes two cells side by side (one cell in one column)
   let overview = $state({ cards: DEFAULT_CARDS, layouts: {} });
   const cards = $derived(overview.cards);
   const hiddenCards = $derived(DEFAULT_CARDS.filter((c) => !cards.includes(c)));
@@ -218,7 +218,7 @@
   });
   // Card layout: every card is one grid row tall; the row height is the tallest natural height among the cards with
   // a fixed number of lines (all but Profiles and pinned pages), so titles line up and those cards always fit. Lists
-  // (Profiles, pinned pages) show the whole rows that fit. Columns: as many as fit at 300 px or more. Recomputed
+  // (Profiles, pinned pages) show the whole rows that fit. Columns: as many as fit at 230 px or more. Recomputed
   // when the cards, their line counts, the grid's width or the fonts change; live CPU values never change it.
   let gridEl = $state(null);
   let rowH = $state(0);
@@ -252,7 +252,7 @@
   };
   let gridW = 0;
   let gridCols = $state(3);
-  const colsFor = (w) => Math.max(1, Math.floor((w + 12) / (300 + 12)));
+  const colsFor = (w) => Math.max(1, Math.floor((w + 12) / (230 + 12)));
   function gridWatch(node) {
     const ro = new ResizeObserver(([e]) => {
       const w = Math.round(e.contentRect.width);
@@ -284,7 +284,7 @@
       label: "CPU power", big: `${liveOk ? live.package_w?.toFixed(1) : "–"} W`, unit: "package",
       rows: [{ k: "Cores", v: liveOk ? `${coresW?.toFixed(1)} W` : "–" }, { k: "Fastest", v: liveOk && busiest ? `${(busiest.mhz / 1000).toFixed(2)} GHz · core ${busiest.core}` : "–" },
         { k: "Load", v: liveOk ? `${live.utility_pct?.toFixed(1)} %` : "–" },
-        { k: "Performance limit", tip: "% Performance Limit. Below 100: clocks held by a power, thermal or current limit.", v: !liveOk || live.perf_limit_pct == null ? "–" : live.perf_limit_pct >= 100 ? "none" : `${live.perf_limit_pct.toFixed(0)} %` }],
+        { k: "Limit", tip: "% Performance Limit. Below 100: clocks held by a power, thermal or current limit.", v: !liveOk || live.perf_limit_pct == null ? "–" : live.perf_limit_pct >= 100 ? "none" : `${live.perf_limit_pct.toFixed(0)} %` }],
       foot: [["Peak "], [peak ? `${peak.w.toFixed(1)} W` : "–", 1], [" · "], [peak?.mhz ? `${(peak.mhz / 1000).toFixed(2)} GHz` : "–", 1]],
       act: { label: "Reset", go: () => (peak = null) } };
     if (id === "pbo") {
@@ -304,7 +304,7 @@
       const ccd = [coUsed.vals.slice(0, per).map((v, k) => [k, v]), coUsed.vals.slice(per).map((v, k) => [k + per, v])];
       const other = coUsed.src === "AMD Overclocking" ? (coAi ? [[" · Ai Tweaker "], ["overridden", 1]] : []) : [[" · AMD OC "], ["Disabled", 1]];
       return { id, icon: "sliders", title: "Curve Optimizer", src: "stored in the BIOS", open: goForm(coForm), label: "Active", big: coUsed.label, unit: coUsed.src,
-        co: { ccd, max: coMax, pend: coPending },
+        co: { ccd, max: coMax, pend: coPending, wide: gridCols > 1 },
         foot: [["mean "], [fmtSigned(Math.round(vs.reduce((a, v) => a + v, 0) / Math.max(1, vs.length))), 1], [" · range "], [`${fmtSigned(Math.min(...vs))}…${fmtSigned(Math.max(...vs))}`, 1], ...other] };
     }
     if (id === "memory") {
@@ -740,7 +740,7 @@
             {#each cards as id (id)}
               {#if (CARDS[id] || (id.startsWith("form:") && forms[id.slice(5)])) && lay[id]}
                 <div class="cell" class:lifted={dragId === id} class:swap={dragId && dragId !== id && dropAt && lay[id][0] === dropAt.r && lay[id][1] === dropAt.c} data-card={id} data-fixed={!VARIABLE(id)} role="listitem"
-                  style={dragId === id && ghost ? `position: fixed; left: ${ghost.x}px; top: ${ghost.y}px; width: ${ghost.w}px; height: ${ghost.h}px;` : `grid-row: ${lay[id][0] + 1}; grid-column: ${lay[id][1] + 1};`}>
+                  style={dragId === id && ghost ? `position: fixed; left: ${ghost.x}px; top: ${ghost.y}px; width: ${ghost.w}px; height: ${ghost.h}px;` : `grid-row: ${lay[id][0] + 1}; grid-column: ${lay[id][1] + 1}${wideCard(id) && gridCols > 1 ? " / span 2" : ""};`}>
                   <Card c={cardOf(id)} onpress={(e) => cardDown(e, id)} onremove={() => saveCards(cards.filter((c) => c !== id))} />
                 </div>
               {/if}
@@ -1085,7 +1085,7 @@
   .sect { display: flex; align-items: baseline; gap: 12px; margin-top: 4px; }
   .sect h2 { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
 
-  /* Overview grid: as many columns as fit at 300 px or more (the grid's own width, so the changes panel counts); one
+  /* Overview grid: as many columns as fit at 230 px or more (the grid's own width, so the changes panel counts); one
      row height (--rowh, see layoutCards); every card in the cell the user chose (grid-row / grid-column). */
   .grid { display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); grid-auto-rows: var(--rowh); gap: 12px; }
   .grid.measuring { grid-auto-rows: auto; align-items: start; }
@@ -1101,7 +1101,7 @@
   .slot.origin { border-color: #555; background: repeating-linear-gradient(45deg, transparent 0 6px, rgba(255, 255, 255, 0.025) 6px 12px); }
   .slot.hot { border: 2px solid var(--accent-2); background: rgba(77, 170, 252, 0.08); color: var(--accent-2); }
   /* The close button of the how-it-works strip (cards have the same one in Card.svelte). */
-  .cclose { position: absolute; top: 0; right: 0; width: 16px; height: 14px; border-radius: 0 7px 0 4px; opacity: 0; transition: opacity 0.1s; z-index: 1; }
+  .cclose { position: absolute; top: 0; right: 0; width: 14px; height: 11px; border-radius: 0 7px 0 4px; opacity: 0; transition: opacity 0.1s; z-index: 1; }
   .guide:hover .cclose, .cclose:focus-visible { opacity: 1; }
   .hgap { flex: 1; }
   .addcard { width: 100%; height: 40px; flex: none; display: flex; align-items: center; justify-content: center; gap: 8px; border: 1px dashed var(--line-2); border-radius: 8px; background: transparent; color: var(--faint); font-size: 12px; cursor: pointer; }

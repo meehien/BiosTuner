@@ -1,5 +1,11 @@
 # BiosTuner features
 
+## 0.8.1 (#16)
+- Overview cards about 25 % smaller in both directions (237x189 px against 320x247 px with the changes panel
+  hidden): columns from 230 px, tighter spacing in the card variables. The Curve Optimizer card takes two cells with
+  the CCD rows side by side, so it no longer sets the row height. The CPU card's "Performance limit" is "Limit" (the
+  tip keeps the full text), so its values fit at this width.
+
 ## 0.8.0 (#15)
 - Every overview card is drawn by one component (Card.svelte) from data, with one set of size variables (size B:
   title 11 px, big value 20 px, rows 12 px, footer 32 px); details form one group in the middle between the big value

@@ -156,7 +156,6 @@ const views = [
     await p.setViewportSize({ width: 1360, height: 1700 });
     await p.waitForSelector(".cell[data-card=profiles] h3");
     const box = (sel) => p.locator(sel).boundingBox();
-    const cellOf = async (id) => { const o = await p.evaluate(() => window.mockOverview); return o?.layouts?.["2"]?.[id] ?? null; };
     async function drag(id, x, y) {
       const g = await box(`.cell[data-card=${id}] h3`), c0 = await box(`.cell[data-card=${id}]`);
       const gx = g.x + 40, gy = g.y + g.height / 2;
@@ -170,17 +169,29 @@ const views = [
       if (!(await p.locator(".slot").count())) throw new Error("no slots while dragging");
       await p.mouse.up();
     }
-    // 2 columns at this width (changes panel open): rows 0-3 hold 7 cards, the 8th cell (row 3, column 1) is free.
-    const grid = await box(".grid"), colW = (grid.width - 12) / 2, rowH = (await box(".cell[data-card=bios]")).height;
+    // Any column count: the grid geometry from the page, the free cell from the cards' places.
+    const cols = await p.evaluate(() => getComputedStyle(document.querySelector(".grid")).gridTemplateColumns.split(" ").length);
+    const grid = await box(".grid"), colW = (grid.width - 12 * (cols - 1)) / cols, rowH = (await box(".cell[data-card=bios]")).height;
     const at = (r, c) => [grid.x + c * (colW + 12) + colW / 2, grid.y + r * (rowH + 12) + rowH / 2];
-    await drag("bios", ...at(3, 1));
-    let c = await cellOf("bios"); if (JSON.stringify(c) !== "[3,1]") throw new Error("bios to the empty cell: " + JSON.stringify(c));
-    if (await p.locator(".cell[data-card]").evaluateAll((es) => es.some((e) => e.style.gridRow === "1" && e.style.gridColumn === "1"))) throw new Error("the cell bios left is not empty");
-    await drag("cpu", ...at(3, 1));
-    c = await cellOf("cpu"); const b = await cellOf("bios");
-    if (JSON.stringify(c) !== "[3,1]" || JSON.stringify(b) !== JSON.stringify([0, 1])) throw new Error(`swap: cpu ${c}, bios ${b}`);
-    await drag("memory", ...at(4, 0));
-    c = await cellOf("memory"); if (JSON.stringify(c) !== "[4,0]") throw new Error("memory to a new row: " + JSON.stringify(c));
+    const places = async () => p.$$eval(".cell[data-card]", (es) => Object.fromEntries(es.map((e) => { const [r] = e.style.gridRow.split("/").map(Number); const g = e.style.gridColumn.split("/"); const c = Number(g[0]); const w = /span 2/.test(e.style.gridColumn) ? 2 : 1; return [e.dataset.card, [r - 1, c - 1, w]]; })));
+    const free = (pl) => { const used = new Set(); let rows = 0; for (const [r, c, w] of Object.values(pl)) { for (let k = 0; k < w; k++) used.add(`${r},${c + k}`); rows = Math.max(rows, r + 1); } for (let r = 0; r < rows + 1; r++) for (let c = 0; c < cols; c++) if (!used.has(`${r},${c}`)) return [r, c]; };
+    let pl = await places(); const f = free(pl), from = pl.bios;
+    await drag("bios", ...at(f[0], f[1]));
+    pl = await places();
+    if (pl.bios[0] !== f[0] || pl.bios[1] !== f[1]) throw new Error(`bios to the empty cell ${f}: ${pl.bios}`);
+    if (Object.values(pl).some(([r, c]) => r === from[0] && c === from[1])) throw new Error("the cell bios left is not empty");
+    // Swap: cpu onto bios.
+    const cpu0 = pl.cpu; await drag("cpu", ...at(pl.bios[0], pl.bios[1]));
+    pl = await places();
+    if (pl.cpu[0] !== f[0] || pl.cpu[1] !== f[1] || pl.bios[0] !== cpu0[0] || pl.bios[1] !== cpu0[1]) throw new Error(`swap: cpu ${pl.cpu}, bios ${pl.bios}`);
+    // New row: memory below the last row.
+    const last = Math.max(...Object.values(pl).map(([r]) => r));
+    await drag("memory", ...at(last + 1, 0));
+    pl = await places();
+    if (pl.memory[0] !== last + 1 || pl.memory[1] !== 0) throw new Error(`memory to a new row: ${pl.memory}`);
+    // The layout is kept for this column count.
+    const o = await p.evaluate(() => window.mockOverview);
+    if (JSON.stringify(o.layouts[String(cols)].memory) !== JSON.stringify([last + 1, 0])) throw new Error("not saved: " + JSON.stringify(o));
   }],
   ["23-remove-and-add-a-card", async (p) => {
     const cpu = p.locator(".cell[data-card=cpu]");
