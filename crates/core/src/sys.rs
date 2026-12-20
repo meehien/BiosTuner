@@ -10,6 +10,8 @@ pub struct System {
     pub bios_date: String,
     pub board: String,
     pub vendor: String,
+    /// "AMD Ryzen 9 9950X3D 16-Core Processor"
+    pub cpu: String,
     pub admin: bool,
 }
 
@@ -26,6 +28,7 @@ pub fn system() -> System {
         bios_date: r("BIOSReleaseDate"),
         board: r("BaseBoardProduct"),
         vendor: r("BaseBoardManufacturer"),
+        cpu: reg_string(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString").unwrap_or_default(),
         admin: unsafe { windows::Win32::UI::Shell::IsUserAnAdmin().as_bool() },
     }
 }

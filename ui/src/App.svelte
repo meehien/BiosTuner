@@ -45,6 +45,9 @@
   let catalogsList = $state(null);
   let profilesReading = $state(false);
   let ready = $state(false);           // the first snapshots and profiles are read
+  let asusNewest = $state(undefined);  // ASUS's newest BIOS for this board ({version, release}), null when unreadable
+  let peak = $state(null);             // highest package power and core clock since start or reset
+  let lastDiff = $state(null);         // settings that differ between the newest snapshot and the BIOS now
 
   // ---- catalogue indexes
   const byId = $derived(cat ? Object.fromEntries(cat.items.map((i) => [i.id, i])) : {});
@@ -178,7 +181,7 @@
     c.splice(after ? k + 1 : k, 0, dragId);
     saveCards(c);
   }
-  // Card layout (one rule set, recomputed only when the cards, the data behind their line count, the grid's width or
+  // Card layout (columns: as many as fit at 300 px or more; one rule set, recomputed only when the cards, the data behind their line count, the grid's width or
   // the fonts change; live CPU values never change it):
   //  1. Every card is one grid row tall: the row height is the tallest natural height among the cards with a fixed
   //     number of lines (all but Profiles and pinned pages), so those cards always fit and titles line up.
@@ -218,10 +221,12 @@
     return list.length <= n ? { shown: list, more: 0 } : { shown: list.slice(0, Math.max(0, n - 1)), more: list.length - Math.max(0, n - 1) };
   };
   let gridW = 0;
+  let gridCols = $state(3);            // columns that fit at 300 px or more; a two-column card spans 2 only when there are 2
+  const colsFor = (w) => Math.max(1, Math.floor((w + 12) / (300 + 12)));
   function gridWatch(node) {
     const ro = new ResizeObserver(([e]) => {
       const w = Math.round(e.contentRect.width);
-      if (w !== gridW) { gridW = w; layoutCards(); }
+      if (w !== gridW) { gridW = w; gridCols = colsFor(w); tick().then(layoutCards); }
     });
     ro.observe(node);
     document.fonts?.ready.then(layoutCards);
@@ -335,6 +340,38 @@
   const editable = (it) => profileStores.has(it.store) && it.kind !== "password" && (it.kind !== "string" || textEditable.has(it.id));
   const okLive = (l) => l && !l.note && l.samples > 0;
   const liveOk = $derived(okLive(live));
+  // CPU footer: the peak since BiosTuner started (or since Reset), from the same samples as the card.
+  $effect(() => {
+    if (!okLive(live)) return;
+    const k = live.core_mhz.reduce((b, m, i) => (m != null && (b < 0 || m > live.core_mhz[b]) ? i : b), -1);
+    const p = peak ?? { w: 0, mhz: 0, core: null };
+    const n = { w: Math.max(p.w, live.package_w ?? 0), mhz: p.mhz, core: p.core };
+    if (k >= 0 && live.core_mhz[k] > p.mhz) { n.mhz = live.core_mhz[k]; n.core = k; }
+    if (n.w !== p.w || n.mhz !== p.mhz) peak = n;
+  });
+  // Rated maximum boost clock (AMD's specification, MHz) of the Ryzen 9000 desktop CPUs, for the PBO footer.
+  const RATED_BOOST = { "9950X3D": 5700, "9950X": 5700, "9900X3D": 5500, "9900X": 5600, "9800X3D": 5200, "9700X": 5500, "9600X": 5400, "9600": 5200 };
+  const ratedBoost = $derived.by(() => {
+    const m = /Ryzen \d+ (\d{4}X?3?D?)\b/.exec(info?.system?.cpu ?? "");
+    return m ? RATED_BOOST[m[1]] ?? null : null;
+  });
+  // The active boost override: AMD Overclocking's when its control is not Disabled, signed by Positive/Negative.
+  const boostOverride = $derived.by(() => {
+    const ctl = aod("CPU Boost Clock Override"), mhz = aod("Max CPU Boost Clock Override(+)");
+    const c = ctl ? getv(ctl.id) : undefined, v = mhz ? getv(mhz.id) ?? 0 : 0;
+    return c === 1 ? v : c === 2 ? -v : 0;
+  });
+  async function loadFooterData() {
+    invoke("fw_releases").then((r) => {
+      const v = (x) => Number(x.version) || 0;
+      asusNewest = r?.length ? r.reduce((a, b) => (v(b) > v(a) ? b : a)) : null;
+    }).catch(() => (asusNewest = null));
+  }
+  async function loadLastDiff() {
+    const s = snaps?.[0];
+    if (!s) { lastDiff = null; return; }
+    try { lastDiff = { name: s.name, n: (await invoke("snapshot_diff", { name: s.name })).length }; } catch { lastDiff = null; }
+  }
   const lastSnap = $derived(snaps?.[0]);
   const busiest = $derived.by(() => {
     if (!okLive(live)) return null;
@@ -343,12 +380,13 @@
     return k < 0 ? null : { core: k, mhz: live.core_mhz[k] };
   });
   const coresW = $derived(okLive(live) ? live.core_w.reduce((a, w) => a + (w ?? 0), 0) : null);
-  async function loadSnaps() { try { snaps = await invoke("snapshots"); } catch (e) { dialog = { kind: "error", text: String(e) }; } }
+  async function loadSnaps() { try { snaps = await invoke("snapshots"); loadLastDiff(); } catch (e) { dialog = { kind: "error", text: String(e) }; } }
   async function loadProfiles() { try { profiles = await invoke("profiles"); } catch (e) { dialog = { kind: "error", text: String(e) }; } }
 
   onMount(() => {
     // The overview is drawn once the snapshots and profiles are read too, so no card changes size when they arrive.
-    load().then(() => Promise.all([loadSnaps(), loadProfiles()])).then(() => (ready = true));
+    load().then(() => Promise.all([loadSnaps(), loadProfiles()])).then(() => { ready = true; loadLastDiff(); });
+    loadFooterData();
     invoke("live_now").then((l) => (live = l)).catch(() => {});
     let unLive;
     listen("live", (e) => (live = e.payload)).then((u) => (unLive = u));
@@ -382,7 +420,7 @@
 
   function openSave() {
     if (!info?.drive) {
-      dialog = { kind: "error", title: "Choose a drive first", text: "Settings › Drive for profiles and BIOS files: the FAT32 USB drive the BIOS reads in Tool › ASUS User Profile and in EZ Flash." };
+      dialog = { kind: "error", title: "Choose a drive first", text: "No drive set. Settings › Drive for profiles and BIOS files." };
       return;
     }
     saveName = seed?.kind === "cmo" ? seed.label.replace(/\.cmo$/i, "").slice(0, 14) : "";
@@ -476,6 +514,12 @@
   function rowsOf(fid) {
     return shownItems(fid).filter((i) => filter === "all" || (filter === "pending" ? i.id in pending : i.default != null && getv(i.id) !== undefined && getv(i.id) !== i.default));
   }
+  // "1,400" (mV) -> "1.400"; anything else as it is.
+  const mv = (t) => (/^[\d,]+$/.test(t ?? "") ? (Number(t.replace(/,/g, "")) / 1000).toFixed(3) : t);
+  const mtUnit = (t) => (/^\d+ MTs$/.test(t ?? "") ? "MT/s" : "");
+  const cap1 = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
+  const fmtSigned = (v) => (v > 0 ? `+${v}` : v < 0 ? `−${-v}` : "0");
+  const fmtDay = (t) => new Date(t * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
   function biosDate(d) {
     const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(d ?? "");
     return m ? new Date(Number(m[3]), Number(m[1]) - 1, Number(m[2])).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : d ?? "";
@@ -496,8 +540,8 @@
       </label>
     </div>
     <div class="right">
-      <button class="tbtn seedchip" onclick={() => (dialog = { kind: "seed" })} title="Where the values shown and saved come from"><Icon name="file" size={14} /><span class="seedlabel">{seed?.label ?? "…"}</span></button>
-      <button class="tbtn write" disabled={!seed || !!busy || !!info?.nvram_error} onclick={openSave} title="Save every setting, with the changes, as an ASUS profile (.CMO) on the chosen drive">
+      <button class="tbtn seedchip" onclick={() => (dialog = { kind: "seed" })} title="Source of the values shown and saved."><Icon name="file" size={14} /><span class="seedlabel">{seed?.label ?? "…"}</span></button>
+      <button class="tbtn write" disabled={!seed || !!busy || !!info?.nvram_error} onclick={openSave} title="Writes all settings with the changes to {info?.drive ?? 'the drive'}\NAME.CMO.">
         <Icon name="check" size={14} />{busy || (pendingList.length ? `Save .CMO · ${pendingList.length}` : "Save .CMO")}
       </button>
       <button class="tbtn" class:on={!changesHidden} aria-label={changesHidden ? "Show the changes" : "Hide the changes"} title={changesHidden ? "Show the changes" : "Hide the changes"} onclick={toggleChanges}>
@@ -572,116 +616,119 @@
         </div>
 
       {:else if view.kind === "overview"}
-        <div class="page">
+        <div class="page overview">
           <div class="pagehead"><div><h1>Overview</h1><div class="sub">{info?.system?.vendor} {info?.system?.board}</div></div>
 </div>
           {#if info && !info.bios_matches}
-            <div class="banner warn"><Icon name="warn" /><div><b>The installed BIOS is {info.system.bios}; BiosTuner's catalogue is for BIOS {info.catalogue_bios}.</b><div class="muted">Settings are shown; profiles are written only with a catalogue of this BIOS version.</div></div></div>
+            <div class="banner warn"><Icon name="warn" /><div><b>BIOS {info.system.bios} installed, catalogue {info.catalogue_bios}. .CMO writing disabled.</b></div></div>
           {/if}
           {#if info?.nvram_error}
-            <div class="banner bad"><Icon name="warn" /><div><b>No access to the firmware.</b><div class="muted">{info.nvram_error}</div></div></div>
+            <div class="banner bad"><Icon name="warn" /><div><b>Firmware variables not readable: {info.nvram_error}</b></div></div>
           {/if}
           {#if !guideHidden}
             <section class="guide" aria-label="How BiosTuner works">
-              <div class="gstep"><span class="gn">1</span><div><b>Start from</b><span>now: <button class="link" onclick={() => (dialog = { kind: "seed" })}>{seed?.label ?? "…"}</button></span></div></div>
-              <div class="gstep"><span class="gn">2</span><div><b>Change settings</b><span>menus on the left, or Ctrl F</span></div></div>
-              <div class="gstep"><span class="gn">3</span><div><b>Save .CMO</b><span>all settings, to {info?.drive ?? "the chosen drive"}</span></div></div>
-              <div class="gstep"><span class="gn">4</span><div><b>Load it in the BIOS</b><span>Tool › ASUS User Profile</span></div></div>
-              <button class="iconbtn cclose gclose" title="Hide (Settings brings it back)" aria-label="Hide the guide" onclick={() => setGuide(true)}><Icon name="x" size={14} /></button>
+              <div class="gstep"><span class="gn">1</span><div><b>Source</b><span><button class="link" onclick={() => (dialog = { kind: "seed" })}>{seed?.label ?? "…"}</button></span></div></div>
+              <div class="gstep"><span class="gn">2</span><div><b>Change</b><span>menus or Ctrl F</span></div></div>
+              <div class="gstep"><span class="gn">3</span><div><b>Save .CMO</b><span>to {info?.drive ?? "the drive"}</span></div></div>
+              <div class="gstep"><span class="gn">4</span><div><b>BIOS</b><span>Tool › ASUS User Profile › Load from USB</span></div></div>
+              <button class="iconbtn cclose gclose" title="Hide (Settings brings it back)" aria-label="Hide the guide" onclick={() => setGuide(true)}><Icon name="x" size={12} /></button>
             </section>
           {/if}
-          <div class="grid" bind:this={gridEl} use:gridWatch style="--rowh:{rowH ? `${rowH}px` : 'auto'}">
+          <div class="grid" bind:this={gridEl} use:gridWatch style="--rowh:{rowH ? `${rowH}px` : 'auto'}; --cols:{gridCols}">
             {#each cards as id (id)}
               {@const fid = id.startsWith("form:") ? id.slice(5) : null}
               {#if CARDS[id] || (fid && forms[fid])}
-              <div class="cell" class:span2={WIDE.has(id)} class:dragging={dragId === id} class:dropbefore={dropAt?.id === id && !dropAt.after} class:dropafter={dropAt?.id === id && dropAt.after} data-fixed={!VARIABLE(id)}
+              <div class="cell" class:span2={WIDE.has(id) && gridCols > 1} class:dragging={dragId === id} class:dropbefore={dropAt?.id === id && !dropAt.after} class:dropafter={dropAt?.id === id && dropAt.after} data-fixed={!VARIABLE(id)}
                 role="listitem" data-card={id}>
               <section class="card copyhost">
+                <span class="grip"><Icon name="grip" size={12} /></span>
+                <!-- Title row: icon, title, Open on the right edge. Body and footer start under the title text. -->
                 <h3 title="Drag to move" onpointerdown={(e) => cardDown(e, id)} onpointermove={cardMove} onpointerup={cardUp} onpointercancel={cardUp}>
-                  <span class="grip"><Icon name="grip" size={12} /></span>
                   {#if id === "bios"}<Icon name="chip" size={14} />BIOS
-                  {:else if id === "cpu"}<Icon name="monitor" size={14} />CPU now <span class="src" title="Windows' performance counters: the CPU's RAPL energy counters and the clocks Windows measures; updated every second">Windows</span>
-                  {:else if id === "pbo"}<Icon name="bolt" size={14} /><span title="Precision Boost Overdrive">PBO</span>
+                  {:else if id === "cpu"}<Icon name="monitor" size={14} />CPU <span class="src" title="Windows performance counters: RAPL energy, actual frequency. 1 s interval.">Windows</span>
+                  {:else if id === "pbo"}<Icon name="bolt" size={14} />PBO
                   {:else if id === "co"}<Icon name="sliders" size={14} />Curve Optimizer <span class="src">stored in the BIOS</span>
                   {:else if id === "memory"}<Icon name="memory" size={14} />Memory
                   {:else if id === "snapshots"}<Icon name="history" size={14} />Snapshots
                   {:else if id === "profiles"}<Icon name="bookmark" size={14} />Profiles
                   {:else}<Icon name="pinned" size={14} /><span class="ctitle" title={forms[fid].title}>{forms[fid].title}</span>{/if}
                   <span class="hgap"></span>
-                  {#if id === "profiles"}<button class="iconbtn sm" title="Read {info?.drive ?? 'the drive'} again" aria-label="Read the profiles again" disabled={profilesReading} onclick={rereadProfiles}><Icon name="restart" size={12} /></button>{/if}
                   {#if id === "pbo"}<button class="link" onclick={() => go({ kind: "form", form: "aod/0x104" })}>Open</button>
                   {:else if id === "co"}<button class="link" onclick={() => go({ kind: "form", form: field("AodSetupRpl", "AodCurveOptimizer")?.form ?? "aod/0x104" })}>Open</button>
                   {:else if id === "memory"}<button class="link" onclick={() => go({ kind: "form", form: "aod/0x103" })}>Open</button>
                   {:else if id === "snapshots"}<button class="link" onclick={() => go({ kind: "snapshots" })}>Open</button>
                   {:else if id === "profiles"}<button class="link" onclick={() => go({ kind: "profiles" })}>Open</button>
                   {:else if fid}<button class="link" onclick={() => go({ kind: "form", form: fid })}>Open</button>{/if}
-                  <button class="iconbtn cclose cremove" title="Remove from the overview" aria-label="Remove {CARDS[id] ?? forms[fid]?.title} from the overview" onclick={() => saveCards(cards.filter((c) => c !== id))}><Icon name="x" size={14} /></button>
                 </h3>
+                <button class="iconbtn cclose cremove" title="Remove from the overview" aria-label="Remove {CARDS[id] ?? forms[fid]?.title} from the overview" onclick={() => saveCards(cards.filter((c) => c !== id))}><Icon name="x" size={12} /></button>
 
+                <div class="cbody">
                 {#if id === "bios"}
-                  <div class="big">{info?.system?.bios ?? "–"}<span class="small muted">&nbsp;{biosDate(info?.system?.bios_date)}</span></div>
+                  <div class="hl"><div class="lbl">Installed</div><div class="big">{info?.system?.bios ?? "–"} <small>{biosDate(info?.system?.bios_date)}</small></div></div>
                   <div class="kv">
                     <span>Values from</span><span title={seed?.path ?? ""}>{seed?.label ?? "–"}</span>
-                    <span>Profiles go to</span><span class:badc={!info?.drive}>{info?.drive ? `${info.drive}\\` : "choose a drive"}</span>
-                    <span>Catalogue</span><span title={info?.catalogue_source}>BIOS {info?.catalogue_bios ?? "–"} · {info?.catalogue_source === "built in" ? "built in" : "imported"}</span>
-                  </div>
-                  <div class="chips">
-                    {#if info?.bios_matches}<span class="chip ok"><Icon name="check" size={11} />catalogue matches</span>{/if}
+                    <span>Profiles go to</span><span class:badc={!info?.drive}>{info?.drive ? `${info.drive}\\` : "no drive set"}</span>
+                    <span>Catalogue</span><span title={info?.catalogue_source}>{info?.catalogue_bios ?? "–"} · {info?.catalogue_source === "built in" ? "built in" : "imported"}</span>
                   </div>
                 {:else if id === "cpu"}
-                  <div class="big">{liveOk ? live.package_w?.toFixed(1) : "–"} W<span class="small muted">&nbsp;package</span></div>
+                  <div class="hl"><div class="lbl">CPU power</div><div class="big">{liveOk ? live.package_w?.toFixed(1) : "–"} W <small>package</small></div></div>
                   <div class="kv">
-                    <span>Cores together</span><span>{liveOk ? `${coresW?.toFixed(1)} W` : "–"}</span>
-                    <span>Fastest{liveOk && busiest ? ` (core ${busiest.core})` : ""}</span><span>{liveOk && busiest ? `${(busiest.mhz / 1000).toFixed(2)} GHz` : "–"}</span>
+                    <span>Cores</span><span>{liveOk ? `${coresW?.toFixed(1)} W` : "–"}</span>
+                    <span>Fastest</span><span>{liveOk && busiest ? `${(busiest.mhz / 1000).toFixed(2)} GHz · core ${busiest.core}` : "–"}</span>
                     <span>Load</span><span>{liveOk ? `${live.utility_pct?.toFixed(1)} %` : "–"}</span>
-                    <span title="Windows' % Performance Limit: below 100 when power, thermal or other limits hold the clocks back">Performance limit</span><span>{!liveOk || live.perf_limit_pct == null ? "–" : live.perf_limit_pct >= 100 ? "none" : `${live.perf_limit_pct.toFixed(0)} %`}</span>
+                    <span title="% Performance Limit. Below 100: clocks held by a power, thermal or current limit.">Performance limit</span><span>{!liveOk || live.perf_limit_pct == null ? "–" : live.perf_limit_pct >= 100 ? "none" : `${live.perf_limit_pct.toFixed(0)} %`}</span>
                   </div>
                 {:else if id === "pbo"}
                   {@const pbo = fact("Precision Boost Overdrive")}
-                  <div class="big" class:pend={pbo.pend}>{pbo.text}</div>
+                  {@const lim = [fact("PPT Limit [mW]"), fact("TDC Limit [mA]"), fact("EDC Limit [mA]")]}
+                  <div class="hl"><div class="lbl">Precision Boost Overdrive</div><div class="big" class:pend={pbo.pend}>{pbo.text}</div></div>
                   <div class="kv">
-                    {#each [["PPT Limit [mW]", "PPT"], ["TDC Limit [mA]", "TDC"], ["EDC Limit [mA]", "EDC"], ["Precision Boost Overdrive Scalar", "Scalar"], ["Max CPU Boost Clock Override(+)", "Boost override"], ["Platform Thermal Throttle Limit", "Thermal limit"]] as [p, l]}
+                    {#if lim.every((f) => f.text === lim[0].text)}<span>PPT · TDC · EDC</span><span class:pend={lim.some((f) => f.pend)}>{lim[0].text}</span>
+                    {:else}{#each [["PPT", 0], ["TDC", 1], ["EDC", 2]] as [l, k]}<span>{l}</span><span class:pend={lim[k].pend}>{lim[k].text}</span>{/each}{/if}
+                    {#each [["Precision Boost Overdrive Scalar", "Scalar"], ["Platform Thermal Throttle Limit", "Thermal limit"]] as [p, l]}
                       {@const f = fact(p)}
-                      <span>{l}</span><span class:pend={f.pend}>{l === "Thermal limit" && getv(aod("Platform Thermal Throttle Ctrl")?.id) === 0 ? "Auto" : f.text}{l === "Boost override" && f.item ? " MHz" : ""}{l === "Thermal limit" && getv(aod("Platform Thermal Throttle Ctrl")?.id) === 1 ? " °C" : ""}</span>
+                      <span>{l}</span><span class:pend={f.pend}>{l === "Thermal limit" && getv(aod("Platform Thermal Throttle Ctrl")?.id) === 0 ? "Auto" : f.text}{l === "Thermal limit" && getv(aod("Platform Thermal Throttle Ctrl")?.id) === 1 ? " °C" : ""}</span>
                     {/each}
+                    <span>Boost override</span><span>{boostOverride > 0 ? `+${boostOverride}` : boostOverride} MHz</span>
                   </div>
                 {:else if id === "co"}
                   {#if coUsed}
                     <div class="bars" class:pend={coPending}>
                       {#each coUsed.vals as v, i}
                         <div class="barcol" title="Core {i}: {v ?? '?'}">
-                          <div class="bartrack">{#if v !== undefined}<i class:neg={v < 0} style="height:{(Math.abs(v) / coMax) * 50}%; {v < 0 ? 'top:50%' : 'bottom:50%'}"></i>{/if}<span class="zero"></span></div>
-                          <span class="bv mono">{v === undefined ? "?" : v > 0 ? `+${v}` : v}</span>
+                          <div class="bartrack">{#if v}<i class:neg={v < 0} style="height:{(Math.abs(v) / coMax) * 50}%; {v < 0 ? 'top:50%' : 'bottom:50%'}"></i>{/if}<span class="zero"></span></div>
+                          <span class="bv mono" class:neg={v < 0} class:posv={v > 0}>{v === undefined ? "?" : v > 0 ? `+${v}` : v}</span>
                           <span class="bi">{i}</span>
                         </div>
                       {/each}
                     </div>
-                    <div class="note">{coUsed.label} from <b>{coUsed.src}</b>{coUsed.src === "AMD Overclocking" ? (coAi ? `, which overrides Ai Tweaker's ${coAi.label} values.` : ".") : ": AMD Overclocking's Curve Optimizer is Disable, so Ai Tweaker's values apply."}{coPending ? " Includes changes not saved yet." : ""}</div>
-                  {:else}<div class="note">Curve Optimizer is off in both AMD Overclocking and Ai Tweaker.</div>{/if}
+                  {:else}<div class="hl"><div class="lbl">Curve Optimizer</div><div class="big">Disabled</div></div>{/if}
                 {:else if id === "memory"}
                   {@const sp = fact("Memory Target Speed")}
-                  <div class="big" class:pend={sp.pend}>{sp.text}</div>
+                  <div class="hl"><div class="lbl">Memory speed</div><div class="big" class:pend={sp.pend}>{sp.text.replace(/ MTs$/, "")} <small>{mtUnit(sp.text)}</small></div></div>
                   <div class="kv">
-                    {#each [["Infinity Fabric Frequency and Dividers", "FCLK"], ["UCLK DIV1 MODE", "UCLK"], ["DIMM VDD Adjust", "VDD (mV)"], ["DIMM VDDQ Adjust", "VDDQ (mV)"]] as [p, l]}
+                    {#each [["Infinity Fabric Frequency and Dividers", "FCLK"], ["UCLK DIV1 MODE", "UCLK"]] as [p, l]}
                       {@const f = fact(p)}<span>{l}</span><span class:pend={f.pend}>{f.text}</span>
                     {/each}
+                    {#if true}{@const vdd = [fact("DIMM VDD Adjust"), fact("DIMM VDDQ Adjust")]}<span>VDD · VDDQ</span><span class:pend={vdd[0].pend || vdd[1].pend}>{mv(vdd[0].text)} · {mv(vdd[1].text)} V</span>{/if}
                     <span>Timings</span><span class="mono">{["Tcl", "Trcd Rd", "Trp", "Tras"].map((p) => fact(p).text).join("-")}</span>
                   </div>
                 {:else if id === "snapshots"}
-                  <div class="big">{snaps === null ? "–" : lastSnap ? fmtAgo(lastSnap.time) : "None yet"}</div>
-                  <div class="kv"><span>Last</span><span>{lastSnap ? fmtTime(lastSnap.time) : "–"}</span><span>Kept</span><span>{snaps === null ? "–" : snaps.length}</span></div>
-                  <div class="note clamp1">{lastSnap ? lastSnap.reason : snaps === null ? "–" : "Take one before you change things."}</div>
+                  <div class="hl"><div class="lbl">Last snapshot</div><div class="big">{lastSnap ? fmtAgo(lastSnap.time) : "None"}</div>{#if lastSnap}<div class="cap">{cap1(lastSnap.reason)}</div>{/if}</div>
+                  {#if lastSnap}<div class="kv"><span>Taken</span><span>{fmtTime(lastSnap.time)}</span><span>Kept</span><span>{snaps.length}</span></div>{/if}
                 {:else if id === "profiles"}
-                  {#if profiles === null}
-                    <div class="note">Reading…</div>
-                  {:else if profiles.length}
-                    {@const fl = fitList("profiles", profiles)}
-                    <div class="fill plist" data-fill="profiles">{#each fl.shown as p (p.path)}<button class="pitem fline" class:cur={seed?.path === p.path} onclick={() => startFrom("seed_cmo", { path: p.path })} title="Start from it: its values are shown and saved"><span class="grow">{p.name}</span><span class="muted small">{p.place === "drive" ? info?.drive : "saved"} · {fmtTime(p.modified)}</span></button>{/each}
-                      {#if fl.more}<button class="pitem fline muted" onclick={() => go({ kind: "profiles" })}>+{fl.more} more</button>{/if}</div>
-                  {:else}<div class="note">No .CMO profiles on {info?.drive ?? "the drive"} yet. “Save .CMO” writes one.</div>{/if}
+                  {@const act = seed?.kind === "cmo" ? profiles?.find((p) => p.path === seed.path) : null}
+                  {@const head = act ?? profiles?.[0]}
+                  {#if head}
+                    <div class="hl"><div class="lbl">{act ? "Active" : "Newest"}</div><div class="big">{head.name}.CMO</div><div class="cap">{head.place === "drive" ? info?.drive : "BiosTunerData"} · {fmtTime(head.modified)}</div></div>
+                    {@const fl = fitList("profiles", profiles.filter((p) => p !== head))}
+                    <div class="fill kv kvfit" data-fill="profiles">{#each fl.shown as p (p.path)}<button class="pitem fline" onclick={() => startFrom("seed_cmo", { path: p.path })} title="Start from {p.name}.CMO"><span>{p.name}</span><span>{p.place === "drive" ? info?.drive : "saved"} · {fmtDay(p.modified)}</span></button>{/each}
+                      {#if fl.more}<button class="pitem fline muted" onclick={() => go({ kind: "profiles" })}><span>+{fl.more} more</span><span></span></button>{/if}</div>
+                  {:else}<div class="hl"><div class="lbl">Profiles</div><div class="big">None</div><div class="cap">No .CMO files on {info?.drive ?? "the drive"}.</div></div>{/if}
                 {:else}
                   {@const rows = pinnedRows(fid)}
-                  <div class="cpath small muted" title={crumbs(fid).map((f) => forms[f]?.title).join(" › ")}>{crumbs(fid).slice(0, -1).map((f) => forms[f]?.title).join(" › ") || "BIOS setup"}</div>
+                  {@const nd = notDefault(fid)}
+                  <div class="hl"><div class="lbl">Not default</div><div class="big">{nd} <small>of {countShown(fid)}</small></div></div>
                   {#if rows.length}
                     {@const fl = fitList(id, rows)}
                     <div class="fill kv kvfit" data-fill={id}>
@@ -690,9 +737,42 @@
                       {/each}
                       {#if fl.more}<button class="link fline" onclick={() => go({ kind: "form", form: fid })}>+{fl.more} more</button><span></span>{/if}
                     </div>
-                  {:else}<div class="note">{childForms(fid).length} sections, {countShown(fid)} settings.</div>{/if}
-                  <div class="note">{countShown(fid)} settings · {notDefault(fid)} not default{pendingUnder(fid) ? ` · ${pendingUnder(fid)} changing` : ""}</div>
+                  {/if}
                 {/if}
+                </div>
+
+                <!-- Footer (one line): what to act on, or what to look up otherwise. -->
+                <div class="cardfoot">
+                  {#if id === "bios"}
+                    {#if asusNewest === undefined}<span>ASUS list: reading</span>
+                    {:else if asusNewest === null}<span>ASUS list not readable</span>
+                    {:else if Number(asusNewest.version) > Number(info?.system?.bios)}<span title="Newer BIOS on ASUS">Newer: <b>{asusNewest.version}</b>{asusNewest.release ? "" : " beta"}</span><button class="link act" onclick={() => go({ kind: "firmware" })}>Update</button>
+                    {:else}<span>Newest on ASUS: <b>{asusNewest.version}</b></span>{/if}
+                  {:else if id === "cpu"}
+                    <span title={peak?.core != null ? `Clock peak on core ${peak.core}` : ""}>Peak <b>{peak ? `${peak.w.toFixed(1)} W` : "–"}</b> · <b>{peak?.mhz ? `${(peak.mhz / 1000).toFixed(2)} GHz` : "–"}</b></span><button class="link act" onclick={() => (peak = null)}>Reset</button>
+                  {:else if id === "pbo"}
+                    {#if ratedBoost}<span title="Rated {(ratedBoost / 1000).toFixed(2)} GHz {boostOverride >= 0 ? '+' : '−'} {Math.abs(boostOverride)} MHz override">Max boost <b>{((ratedBoost + boostOverride) / 1000).toFixed(2)} GHz</b> · rated {(ratedBoost / 1000).toFixed(2)}</span>
+                    {:else}<span>Boost override <b>{boostOverride > 0 ? "+" : ""}{boostOverride} MHz</b></span>{/if}
+                  {:else if id === "co"}
+                    {#if coUsed}
+                      {@const vs = coUsed.vals.filter((v) => v !== undefined)}
+                      <span>Active: <b>{coUsed.src}</b>, {coUsed.label} · mean <b>{fmtSigned(Math.round(vs.reduce((a, v) => a + v, 0) / Math.max(1, vs.length)))}</b> · range <b>{fmtSigned(Math.min(...vs))}…{fmtSigned(Math.max(...vs))}</b></span>
+                    {:else}<span>Disabled in AMD Overclocking and Ai Tweaker.</span>{/if}
+                  {:else if id === "memory"}
+                    {@const tuner = field("VARSTORE_OCMR_SETTINGS_NAME", "AiOcTuner")}
+                    <span><b>{tuner ? labelOf(tuner, getv(tuner.id)) : "–"}</b> · Ai Tweaker</span>
+                  {:else if id === "snapshots"}
+                    {#if lastDiff}<span title="Settings that differ between the last snapshot and the BIOS now"><b>{lastDiff.n}</b> differ from now</span><button class="link act" onclick={() => { go({ kind: "snapshots" }); compareSnap(lastDiff.name); }}>Compare</button>
+                    {:else}<span>No snapshot to compare.</span><button class="link act" onclick={takeSnap}>Take a snapshot</button>{/if}
+                  {:else if id === "profiles"}
+                    {@const match = profiles?.find((p) => p.differs_from_bios === 0)}
+                    {#if match}<span class="dot ok"></span><span>BIOS = <b>{match.name}.CMO</b></span>
+                    {:else}<span class="dot warn"></span><span>BIOS matches no profile</span>{/if}
+                    <button class="iconbtn sm act" title="Read {info?.drive ?? 'the drive'} again" aria-label="Read the profiles again" disabled={profilesReading} onclick={rereadProfiles}><Icon name="restart" size={12} /></button>
+                  {:else}
+                    <span><b>{notDefault(fid)}</b> not default · <b>{pendingUnder(fid)}</b> changing</span>
+                  {/if}
+                </div>
               </section>
               </div>
               {/if}
@@ -737,8 +817,8 @@
             </div>
           {/if}
           {#if perCore.length && (showHidden || perCore.some((i) => !vis(i).hidden))}
-            <div class="sect"><h2>Per core</h2><span class="muted small grow">Negative lowers the voltage curve (undervolt). Used when Curve Optimizer is Per Core.</span>
-              {#if coAi}<button class="btn small" title="Put Ai Tweaker's stored Curve Optimizer values into AMD Overclocking's per-core values" onclick={() => copyAiTweaker(perCore)}>Copy Ai Tweaker's values</button>{/if}</div>
+            <div class="sect"><h2>Per core</h2><span class="muted small grow">Negative: lower voltage-frequency curve. Applies when Curve Optimizer = Per Core.</span>
+              {#if coAi}<button class="btn small" title="Copies Ai Tweaker per-core values to AMD Overclocking and sets Curve Optimizer = Per Core." onclick={() => copyAiTweaker(perCore)}>Copy Ai Tweaker's values</button>{/if}</div>
             <CoreGrid signs={perCore.filter((i) => i.id.includes("-sign-"))} mags={perCore.filter((i) => i.id.includes("-magnitude-"))} values={values.numbers} {pending} ref={coAi?.vals ?? []} refLabel="Ai Tweaker" onchange={setPending} />
             <div class="sect"><h2>Settings</h2></div>
           {/if}
@@ -758,7 +838,7 @@
 
       {:else if view.kind === "profiles"}
         <div class="page">
-          <div class="pagehead"><div><h1>Profiles</h1><div class="sub">ASUS profiles (.CMO) on {info?.drive ?? "the drive"} and saved in BiosTunerData. The BIOS loads them in Tool › ASUS User Profile › Load from USB.</div></div>
+          <div class="pagehead"><div><h1>Profiles</h1><div class="sub">.CMO profiles on {info?.drive ?? "the drive"} and in BiosTunerData\profiles. Load: Tool › ASUS User Profile › Load from USB.</div></div>
             <div class="tools"><button class="btn" disabled={profilesReading} onclick={rereadProfiles} title="Read {info?.drive ?? 'the drive'} and the saved profiles again"><Icon name="restart" size={14} />{profilesReading ? "Reading…" : "Read again"}</button>
               <button class="btn" onclick={openCmo}><Icon name="file" size={14} />Open a .CMO…</button>
               {#if info?.drive}<button class="btn" onclick={() => invoke("open_folder", { name: "drive" }).catch((e) => (dialog = { kind: "error", text: String(e) }))}><Icon name="folder" size={14} />Open {info.drive}</button>{/if}</div></div>
@@ -774,7 +854,7 @@
                 </div>
               {/each}
             </div>
-          {:else}<div class="emptybox">No .CMO files on {info?.drive ?? "the drive"} or in BiosTunerData\profiles. The BIOS saves one in Tool › ASUS User Profile › Save to USB.</div>{/if}
+          {:else}<div class="emptybox">No .CMO files on {info?.drive ?? "the drive"} or in BiosTunerData\profiles.</div>{/if}
         </div>
 
       {:else if view.kind === "snapshots"}
@@ -803,7 +883,7 @@
                 {/if}
               {/each}
             </div>
-          {:else}<div class="emptybox">No snapshots yet. One is taken before a BIOS file is put on the drive.</div>{/if}
+          {:else}<div class="emptybox">No snapshots.</div>{/if}
         </div>
 
       {:else if view.kind === "settings"}
@@ -811,14 +891,14 @@
           <div class="pagehead"><div><h1>Settings</h1></div></div>
           <div class="list">
             <div class="row"><div class="grow"><div class="t">Drive for profiles and BIOS files</div>
-              <div class="s">FAT32: the BIOS reads profiles and BIOS files only from FAT32 drives.</div></div>
+              <div class="s">FAT32 only: the BIOS reads .CMO and .CAP files from FAT32.</div></div>
               <select class="input drivesel" aria-label="Drive for profiles and BIOS files" value={info?.drive ?? ""} onchange={(e) => chooseDrive(e.currentTarget.value)}>
                 <option value="">none</option>
                 {#if info?.drive && !(drivesList ?? []).some((d) => d.letter === info.drive)}<option value={info.drive}>{info.drive} (not present)</option>{/if}
                 {#each drivesList ?? [] as d (d.letter)}<option value={d.letter}>{d.letter}{d.label ? ` ${d.label}` : ""} · {d.fs || "?"} · {d.kind}{d.size ? ` · ${(d.size / 1e9).toFixed(1)} GB` : ""}</option>{/each}
               </select></div>
             {#if info?.drive}{@const dd = (drivesList ?? []).find((d) => d.letter === info.drive)}{#if dd && dd.fs !== "FAT32"}<div class="row"><div class="grow"><div class="s badc">{info.drive} is {dd.fs || "unreadable"}: the BIOS reads FAT32.</div></div></div>{/if}{/if}
-            <div class="row"><div class="grow"><div class="t">Snapshots folder</div><div class="s">Snapshots move with it. <span class="mono">{info?.snapshot_dir}</span></div></div>
+            <div class="row"><div class="grow"><div class="t">Snapshots folder</div><div class="s">Existing snapshots are moved. <span class="mono">{info?.snapshot_dir}</span></div></div>
               {#if info?.snapshot_custom}<button class="btn" onclick={() => moveSnaps(null)} title="Move the snapshots back to BiosTunerData\snapshots">Default</button>{/if}
               <button class="btn" onclick={chooseSnapDir}><Icon name="folder" size={14} />Change…</button></div>
             <div class="row"><div class="grow"><div class="t">Settings catalogue</div>
@@ -890,7 +970,7 @@
           <div class="actions"><button class="btn" onclick={() => (dialog = null)}>Cancel</button><button class="btn primary" disabled={!nameOk || !!busy} onclick={doSave}>Save</button></div>
         {:else if dialog.kind === "seed"}
           <h3>Start from</h3>
-          <p>The values shown, and saved with your changes, come from <b>{seed?.label}</b>{seed && seed.kind !== "bios" ? ` (${seed.differs_from_bios} ${seed.differs_from_bios === 1 ? "setting differs" : "settings differ"} from the BIOS now)` : ""}{seed && !seed.board_matches ? `, saved on ${seed.board}` : ""}.</p>
+          <p>Source: <b>{seed?.label}</b>.{seed && seed.kind !== "bios" ? ` ${seed.differs_from_bios} ${seed.differs_from_bios === 1 ? "setting differs" : "settings differ"} from the BIOS.` : ""}{seed && !seed.board_matches ? ` Saved on ${seed.board}.` : ""}</p>
           <div class="choices">
             <button class="choice" onclick={() => startFrom("seed_bios", {})}><Icon name="chip" size={16} /><span class="grow"><span class="t">The BIOS now</span><span class="s">Read every setting again</span></span></button>
             <button class="choice" onclick={openCmo}><Icon name="file" size={16} /><span class="grow"><span class="t">An ASUS profile (.CMO)…</span><span class="s">Saved by the BIOS or by BiosTuner</span></span></button>
@@ -899,11 +979,11 @@
           <div class="actions"><button class="btn" onclick={() => (dialog = null)}>Close</button></div>
         {:else if dialog.kind === "discard"}
           <h3>Discard {pendingList.length} change{pendingList.length > 1 ? "s" : ""}?</h3>
-          <p>Starting from somewhere else drops the changes not saved yet.</p>
+          <p>Unsaved changes are dropped.</p>
           <div class="actions"><button class="btn" onclick={() => (dialog = null)}>Keep them</button><button class="btn danger" onclick={() => useSeed(dialog.cmd, dialog.args)}>Discard</button></div>
         {:else if dialog.kind === "restart"}
           <h3>{dialog.fw ? "Restart into the BIOS setup?" : "Restart now?"}</h3>
-          <p>Windows restarts at once; unsaved work in other programs is lost.{dialog.fw ? " The PC starts in the BIOS setup screen." : ""}</p>
+          <p>Restarts now{dialog.fw ? " into BIOS setup" : ""}. Unsaved work in other programs is lost.</p>
           <div class="actions"><button class="btn" onclick={() => (dialog = null)}>Cancel</button><button class="btn primary" onclick={() => invoke("restart", { firmware: dialog.fw }).catch((e) => (dialog = { kind: "error", text: String(e) }))}>Restart</button></div>
         {:else if dialog.kind === "addcard"}
           <h3>Add a card</h3>
@@ -914,7 +994,7 @@
               {/each}
             </div>
           {/if}
-          <p class="muted">To have a BIOS page here, open it and choose <b>Pin to overview</b>. Drag a card by its title to move it.</p>
+          <p class="muted">Pages: <b>Pin to overview</b> in the page header. Move: drag the title.</p>
           <div class="actions"><button class="btn" onclick={() => (dialog = null)}>Close</button></div>
         {:else if dialog.kind === "catimported"}
           <h3>Catalogue for BIOS {dialog.r.bios} imported</h3>
@@ -1034,15 +1114,43 @@
   .sect { display: flex; align-items: baseline; gap: 12px; margin-top: 4px; }
   .sect h2 { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
 
-  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: var(--rowh); grid-auto-flow: row dense; gap: 12px; }
+  /* As many columns as fit at 300 px or more (the grid's own width, so the changes panel counts). */
+  .grid { display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); grid-auto-rows: var(--rowh); grid-auto-flow: row dense; gap: 12px; }
   .grid.measuring { grid-auto-rows: auto; align-items: start; }
   .grid.measuring .card { height: auto; }
   .grid.measuring .kv { flex: none; }
   .grid.measuring .bars, .grid.measuring .bartrack, .grid.measuring .fill { flex: none; }
   .cell { position: relative; min-width: 0; min-height: 0; }
   .cell > .card { height: 100%; box-sizing: border-box; overflow: hidden; }
+  /* Card pattern (one spacing scale): 16 px sides, 14 px top; title row 20 px; body and footer start under the title
+     text (icon 14 px + gap 8 px); blocks 12 px apart, lines in a block 4 px apart; footer band 36 px. */
+  .overview .card { padding: 14px 16px 0; gap: 0; }
+  .overview .card h3 { height: 20px; }
+  .grip { position: absolute; left: 2px; top: 18px; color: var(--faint); display: grid; opacity: 0; transition: opacity 0.1s; pointer-events: none; }
+  .card:hover .grip { opacity: 1; }
+  .cbody { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-left: 22px; }
+  .hl { margin-top: 12px; min-width: 0; }
+  .lbl { font-size: 12px; line-height: 16px; color: var(--muted); }
+  .hl .big { line-height: 28px; }
+  .big small { font-size: 13px; font-weight: 400; color: var(--muted); letter-spacing: 0; }
+  .cap { font-size: 12px; line-height: 16px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Values are never cut: the value column takes its full width, a long label is cut instead. */
+  /* The labels set the first column (fixed, so live values do not move them); values fill the rest, right-aligned,
+     never cut. Pinned pages and profile lists cut the long label instead (kvfit). */
+  .cbody .kv { margin-top: 12px; gap: 4px 16px; line-height: 16px; grid-template-columns: auto 1fr; }
+  .cbody .kv > :nth-child(even) { overflow: visible; text-overflow: clip; }
+  .cbody .kv.kvfit { grid-template-columns: minmax(0, 1fr) auto; }
+  .cardfoot { height: 36px; flex: none; display: flex; align-items: center; gap: 8px; margin: 0 -16px; padding: 0 16px 0 38px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+  .cardfoot > span { overflow: hidden; text-overflow: ellipsis; }
+  .cardfoot b { color: var(--text); font-weight: 600; }
+  .cardfoot .act { margin-left: auto; flex: none; }
+  .dot { width: 6px; height: 6px; border-radius: 3px; flex: none; }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); }
+  .kvfit .pitem { display: contents; cursor: pointer; }
+  .kvfit .pitem > span:first-child { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .kvfit .pitem > span:last-child { text-align: right; white-space: nowrap; }
+  .kvfit .pitem:hover > span { color: var(--strong); }
   /* Lines spread over the free height: key/value rows evenly, the bars grow, a list fills and is cut by whole lines. */
-  .card .kv { flex: 1; align-content: space-evenly; }
   .card .kv.kvfit { align-content: start; grid-template-columns: minmax(0, 1fr) auto; }
   .kvfit > span:nth-child(odd) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .fill { flex: 1; min-height: 0; overflow: hidden; align-content: start; }
@@ -1053,15 +1161,13 @@
   .cell.dropbefore::before { left: -7px; }
   .cell.dropafter::after { right: -7px; }
   .card h3 { cursor: grab; }
-  .grip { color: var(--faint); display: grid; margin-left: -10px; width: 12px; opacity: 0; transition: opacity 0.1s; }
   .card:hover .grip { opacity: 1; }
   .hgap { flex: 1; }
   .ctitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .iconbtn.sm { width: 20px; height: 20px; }
   /* One close button for the cards and the guide: top-right corner, shown while the pointer is over the card. */
-  .cclose { position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; opacity: 0; transition: opacity 0.1s; }
+  .cclose { position: absolute; top: 1px; right: 1px; width: 18px; height: 18px; border-radius: 0 7px 0 4px; opacity: 0; transition: opacity 0.1s; z-index: 1; }
   .card:hover .cclose, .guide:hover .cclose, .cclose:focus-visible { opacity: 1; }
-  .card h3 .link { margin-right: 18px; }
   .card h3 { touch-action: none; user-select: none; }
   .card { position: relative; }
   .cpath { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: -4px; }
@@ -1097,13 +1203,14 @@
   .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: auto; }
   .note { font-size: 12px; color: var(--muted); line-height: 1.5; }
   .note b { color: var(--text); font-weight: 600; }
-  .bars { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(16, 1fr); gap: 6px; padding-top: 2px; }
+  .bars { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(16, 1fr); gap: 4px; margin-top: 12px; }
   .barcol { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; }
-  .bartrack { position: relative; width: 100%; max-width: 22px; flex: 1; min-height: 84px; background: #1d1d1d; border-radius: 3px; }
-  .bartrack i { position: absolute; left: 3px; right: 3px; background: var(--warn); border-radius: 2px; }
-  .bartrack i.neg { background: var(--accent-2); }
+  .bartrack { position: relative; width: 6px; flex: 1; min-height: 84px; background: #1d1d1d; border-radius: 2px; }
+  .bartrack i { position: absolute; left: 0; right: 0; background: var(--pos); border-radius: 2px; }
+  .bartrack i.neg { background: var(--neg); }
   .zero { position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--line-2); }
-  .bv { font-size: 11px; color: var(--text); }
+  .bv { font-size: 11px; color: var(--muted); }
+  .bv.neg { color: var(--neg); } .bv.posv { color: var(--pos); }
   .bi { font-size: 10px; color: var(--faint); }
 
   .diff { border-bottom: 1px solid var(--line); background: #222223; padding: 8px 12px 10px 44px; display: grid; gap: 3px; font-size: 12px; }
@@ -1165,5 +1272,5 @@
   .badc { color: var(--bad) !important; }
   .dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 
-  @media (max-width: 1240px) { .body { grid-template-columns: 232px minmax(0, 1fr) 288px; } .body.nochanges { grid-template-columns: 232px minmax(0, 1fr); } .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .guide { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 10px; } .gstep:nth-child(3) { border-left: 0; } }
+  @media (max-width: 1240px) { .body { grid-template-columns: 232px minmax(0, 1fr) 288px; } .body.nochanges { grid-template-columns: 232px minmax(0, 1fr); } .guide { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 10px; } .gstep:nth-child(3) { border-left: 0; } }
 </style>

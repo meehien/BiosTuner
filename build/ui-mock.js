@@ -9,8 +9,8 @@ const snaps = [
   { name: "2026-12-19_13-12-27", time: 1797685947, bios: "1805", reason: "taken by hand", stores: new Array(31).fill("x") },
 ];
 const profiles = [
-  { name: "oc200co", path: "F:\\oc200co.CMO", place: "drive", size: 23434, modified: 1796457420, board: "ROG-STRIX-X870-I-GAMING-WIFI", readable: true },
-  { name: "default", path: "F:\\default.CMO", place: "drive", size: 23356, modified: 1794994320, board: "ROG-STRIX-X870-I-GAMING-WIFI", readable: true },
+  { name: "oc200co", path: "F:\\oc200co.CMO", place: "drive", size: 23434, modified: 1796457420, board: "ROG-STRIX-X870-I-GAMING-WIFI", readable: true, differs_from_bios: 0 },
+  { name: "default", path: "F:\\default.CMO", place: "drive", size: 23356, modified: 1794994320, board: "ROG-STRIX-X870-I-GAMING-WIFI", readable: true, differs_from_bios: 214 },
 ];
 const drives = [
   { letter: "C:", label: "Windows", fs: "NTFS", kind: "fixed", size: 1999e9, free: 800e9 },
@@ -44,7 +44,7 @@ window.__TAURI_INTERNALS__ = {
     if (cmd === "plugin:event|listen") { (listeners[args.event] ??= []).push(args.handler); return args.handler; }
     if (cmd.startsWith("plugin:") && cmd !== "plugin:dialog|open") return cmd.includes("is_maximized") ? false : null;
     switch (cmd) {
-      case "info": return { system: { bios: "1805", bios_date: "09/18/2026", board: "ROG STRIX X870-I GAMING WIFI", vendor: "ASUSTeK COMPUTER INC.", admin: true },
+      case "info": return { system: { bios: "1805", bios_date: "09/18/2026", board: "ROG STRIX X870-I GAMING WIFI", vendor: "ASUSTeK COMPUTER INC.", cpu: "AMD Ryzen 9 9950X3D 16-Core Processor", admin: true },
         bios_matches: window.MOCK_BIOS ? false : true, catalogue_bios: "1805", catalogue_board: "ROG STRIX X870-I GAMING WIFI", data_dir: "D:\\Tools\\BiosTuner\\BiosTunerData", nvram_error: null, unreadable: [], catalogues: ["1805", "1817"],
         changes_hidden: !!window.MOCK_HIDDEN, drive: window.mockDrive,
         catalogue_source: "built in", catalogue_template: true,

@@ -1,5 +1,17 @@
 # BiosTuner features
 
+## 0.7.0 (#13, #14)
+- Settings catalogues (#13): make-catalog.py kept the scope of an expression opcode (scope bit, e.g. EqIdVal 12 86)
+  off its stack, so that opcode's End closed the condition and the next End the question; options after a nested
+  condition were lost (Ai Overclock Tuner had Auto and Manual only, now its 11 options with EXPO I) and conditions
+  ended early. 1805 and 1817 regenerated: 26 option lists, 1347 item and 72 page conditions corrected; option lists
+  match an independent dump except where several questions share one field.
+- Overview cards (#14): label above the big value, details under it, one footer line per card with what to act on
+  (BIOS newer on ASUS, CPU peak since start with Reset, PBO max boost from the rated clock and the override,
+  Curve Optimizer source and spread, memory profile, snapshot differences, the profile the BIOS holds); icon in the
+  title, body and footer under the title text; columns: as many as fit at 300 px; values never cut. Curve Optimizer
+  bars thin, blue below zero and amber above. Every hint, tip, banner and dialog in the firmware's terse style.
+
 ## 0.6.2 (#12)
 - Overview cards on a regular grid: one row height for every card (the tallest natural height among the cards with a
   fixed number of lines), titles at the same place in each card, key/value lines and the Curve Optimizer bars spread

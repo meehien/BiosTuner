@@ -384,6 +384,8 @@ struct ProfileFile {
     modified: u64,
     board: Option<String>,
     readable: bool,
+    /// Shown settings of the profile's stores that differ from the BIOS now (0: the BIOS holds this profile).
+    differs_from_bios: Option<usize>,
 }
 
 /// .CMO profiles on the chosen drive and in BiosTunerData/profiles, newest first.
@@ -395,6 +397,7 @@ fn profiles(st: State<'_, AppState>) -> Result<Vec<ProfileFile>, String> {
         places.push((d, "drive"));
     }
     places.push((sub(&st, "profiles")?, "saved"));
+    let now = bios_state(&st).ok();
     for (dir, place) in places {
         for p in cmo::files_in(&dir) {
             let meta = std::fs::metadata(&p).ok();
@@ -405,6 +408,14 @@ fn profiles(st: State<'_, AppState>) -> Result<Vec<ProfileFile>, String> {
                 place: place.into(),
                 size: meta.as_ref().map(|m| m.len()).unwrap_or(0),
                 modified: meta.and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0),
+                differs_from_bios: match (&parsed, &now) {
+                    (Some(c), Some(now)) => {
+                        let mut s = now.clone();
+                        s.stores.extend(c.state(&st.cat).stores);
+                        Some(cmo::differences(&st.cat, now, &s).len())
+                    }
+                    _ => None,
+                },
                 board: parsed.as_ref().map(|c| c.board.clone()),
                 readable: parsed.is_some(),
             });
