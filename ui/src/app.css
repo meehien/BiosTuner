@@ -21,6 +21,8 @@
   --warn: #cca700;
   --bad: #f14c4c;
   --pending: #e2c08d;
+  --neg: #4daafc;      /* Curve Optimizer below zero */
+  --pos: #e8a23a;      /* and above */
   font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   color: var(--text);
   background: var(--bg);

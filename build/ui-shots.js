@@ -26,7 +26,7 @@ const srv = http.createServer((q, r) => {
 
 const nav = async (p, label) => { await p.click(`.side .navbtn:has-text("${label}")`); };
 const views = [
-  ["01-overview", async (p) => { await p.waitForSelector(".bars .barcol"); await p.waitForSelector(".card .note:has-text('Ai Tweaker')"); await p.waitForSelector(".card:has-text('47.3 W')"); if (await p.locator("text=HWiNFO").count()) throw new Error("HWiNFO still shown"); if (await p.locator("text=ryzen-smu").count()) throw new Error("ryzen-smu still shown"); }],
+  ["01-overview", async (p) => { await p.waitForSelector(".bars .barcol"); await p.waitForSelector(".cardfoot:has-text('Active: Ai Tweaker, Per Core')"); await p.waitForSelector(".card:has-text('47.3 W')"); if (await p.locator("text=HWiNFO").count()) throw new Error("HWiNFO still shown"); if (await p.locator("text=ryzen-smu").count()) throw new Error("ryzen-smu still shown"); }],
   ["02-amd-overclocking", async (p) => { await nav(p, "AMD Overclocking"); await p.waitForSelector(".subform"); }],
   ["03-pbo", async (p) => { await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('Precision Boost Overdrive')"); await p.waitForSelector(".setting"); }],
   ["04-per-core-co", async (p) => {
@@ -151,6 +151,7 @@ const views = [
     await card.locator("text=Open").click(); await p.waitForSelector("h1:has-text('DRAM Timing Control')");
   }],
   ["22-move-a-card", async (p) => {
+    await p.setViewportSize({ width: 1360, height: 1700 });
     await p.waitForSelector(".cell[data-card=profiles] h3");
     // With the pointer, as a user does: press on the title, move over the left half of the BIOS card, release.
     const from = await p.locator(".cell[data-card=profiles] h3").boundingBox(), to = await p.locator(".cell[data-card=bios]").boundingBox();
@@ -185,7 +186,7 @@ const views = [
     if (!(await p.evaluate(() => window.mockImported)).endsWith("settings-catalogue.json")) throw new Error("import path");
   }],
   ["26-guide", async (p) => {
-    await p.waitForSelector(".guide:has-text('Load it in the BIOS')");
+    await p.waitForSelector(".guide:has-text('Load from USB')");
     await p.click(".guide .gclose");
     if (await p.locator(".guide").count()) throw new Error("guide still shown");
     if (await p.evaluate(() => window.mockGuideHidden) !== true) throw new Error("not saved");
@@ -195,8 +196,9 @@ const views = [
     // in a row start at the same y, titles at the same offset inside, nothing cut off or overflowing.
     await nav(p, "Ai Tweaker"); await p.click(".subform:has-text('DRAM Timing Control')"); await p.click("button:has-text('Pin to overview')");
     await nav(p, "Overview"); await p.waitForSelector(".cell[data-card^='form:'] .kv");
-    for (const width of [1360, 1100]) {
+    for (const [width, hide] of [[1360, false], [1100, false], [1600, true]]) {
       await p.setViewportSize({ width, height: 860 });
+      if (hide) await p.click('.tbtn[aria-label="Hide the changes"]');
       await p.waitForTimeout(200);
       const m = await p.$$eval(".grid .cell", (cells) => cells.map((c) => {
         const card = c.querySelector(".card"), r = card.getBoundingClientRect(), h3 = card.querySelector("h3").getBoundingClientRect();
@@ -208,9 +210,27 @@ const views = [
       if (ts.size !== 1) throw new Error(`${width}: title offsets ${[...ts]}`);
       const rows = [...new Set(m.map((x) => x.top))].sort((a, b) => a - b);
       if (rows.some((t, k) => k && t - rows[k - 1] !== m[0].h + 12)) throw new Error(`${width}: row tops ${rows}`);
+      const cut = await p.$$eval(".grid .cell", (cells) => cells.filter((c) => [...c.querySelectorAll(".cardfoot > span, .cbody .kv > :nth-child(even), .big")].some((e) => e.scrollWidth > e.clientWidth + 1)).map((c) => c.dataset.card));
+      if (cut.length) throw new Error(`${width}: values or footers cut in ${cut}`);
       const bad = m.filter((x) => x.over).map((x) => x.id);
       if (bad.length) throw new Error(`${width}: content cut off in ${bad}`);
     }
+  }],
+  ["28-card-footers", async (p) => {
+    // Each card's footer line from the mocked BIOS, ASUS list, snapshots and profiles.
+    const want = {
+      bios: "Newer: 1817 beta", cpu: "Peak 47.3 W · 5.66 GHz", pbo: "Max boost 5.90 GHz · rated 5.70",
+      co: "Active: Ai Tweaker, Per Core · mean −22 · range −30…0", memory: "EXPO I · Ai Tweaker", snapshots: "3 differ from now",
+      profiles: "BIOS = oc200co.CMO",
+    };
+    for (const [id, t] of Object.entries(want)) await p.waitForSelector(`.cell[data-card=${id}] .cardfoot:has-text("${t}")`);
+    // The body and footer start under the title text: the same x in every card.
+    const xs = await p.$$eval(".grid .cell", (cs) => cs.map((c) => { const h = c.querySelector("h3 svg").getBoundingClientRect(), t = c.querySelector(".cbody > *, .cbody .bars"), f = c.querySelector(".cardfoot span"); return [Math.round(h.right + 8 - c.getBoundingClientRect().left), Math.round(t.getBoundingClientRect().left - c.getBoundingClientRect().left), Math.round(f.getBoundingClientRect().left - c.getBoundingClientRect().left)]; }));
+    for (const x of xs) if (new Set(x).size !== 1 || x[0] !== xs[0][0]) throw new Error("left edges " + JSON.stringify(xs));
+    // On hover the close button does not cover the Open link.
+    const pbo = p.locator(".cell[data-card=pbo]"); await pbo.hover();
+    const [x, o] = [await pbo.locator(".cclose svg").boundingBox(), await pbo.locator("h3 .link").boundingBox()];
+    if (x.x < o.x + o.width && x.x + x.width > o.x && x.y < o.y + o.height && x.y + x.height > o.y) throw new Error("close icon over Open");
   }],
   // Layout stability: nothing may move or change size on hover, on a change, on live samples or when data arrives.
   ["19-layout-stability", async (p) => {

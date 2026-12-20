@@ -41,7 +41,7 @@
     const t = String(draft).trim();
     draft = null;
     if (/^auto$/i.test(t)) { error = ""; onchange(item.id, value === "Auto" ? undefined : "Auto"); return; }
-    if (!/^\d+$/.test(t)) { error = "Auto or a whole number"; return; }
+    if (!/^\d+$/.test(t)) { error = "Auto or an integer"; return; }
     const v = String(Number(t));
     error = "";
     onchange(item.id, v === value ? undefined : v);
@@ -71,7 +71,7 @@
   <div class="text">
     <div class="name">
       <span>{#if parts}{parts[0]}<mark>{parts[1]}</mark>{parts[2]}{:else}{promptOf(item)}{/if}</span>
-      {#if readonly}<span class="lockicon" title={item.kind === "string" ? "Changed in the BIOS screen only (no number field to change with it)" : "Not part of a .CMO profile: change it in the BIOS screen"}><Icon name="lock" size={12} /></span>{/if}
+      {#if readonly}<span class="lockicon" title={item.kind === "string" ? "Text field without a numeric twin. Set in BIOS setup." : "Not stored in a .CMO. Set in BIOS setup."}><Icon name="lock" size={12} /></span>{/if}
       {#if !isDefault && pending === undefined}<span class="chip" title="BIOS default: {labelOf(item, item.default)}">changed</span>{/if}
       <Copy text={promptOf(item)} label="Copy “{promptOf(item)}”" />
     </div>
@@ -121,16 +121,16 @@
     <!-- One line, always there: an input error, else the value a pending change replaces, else what the BIOS greys
          out, else the numeric range or the value in W/A. -->
     <div class="hint" class:err={!!error} class:pend={!error && pending !== undefined}
-      title={pending !== undefined && !error ? `Starting point: ${labelOf(item, value)}; the new value goes into the next .CMO you save` : greyed && !readonly ? "The BIOS greys this out with the current settings" : ""}>
-      {#if error}{error}{:else if pending !== undefined}was {labelOf(item, value)} · not saved{:else if greyed && !readonly}greyed out by the BIOS{:else if item.kind === "numeric" && value !== undefined}{#if unit === "mW" || unit === "mA"}{fmtNum(item, shown)}{:else}{range}{/if}{/if}
+      title={pending !== undefined && !error ? `Current: ${labelOf(item, value)}. Written with the next .CMO.` : greyed && !readonly ? "Greyed out by BIOS setup rules." : ""}>
+      {#if error}{error}{:else if pending !== undefined}was {labelOf(item, value)} · not saved{:else if greyed && !readonly}greyed out{:else if item.kind === "numeric" && value !== undefined}{#if unit === "mW" || unit === "mA"}{fmtNum(item, shown)}{:else}{range}{/if}{/if}
     </div>
   </div>
 
   <div class="acts">
     {#if pending !== undefined}
-      <button class="iconbtn" title="Keep the current value" aria-label="Undo this change" onclick={() => pick(value)}><Icon name="x" size={14} /></button>
+      <button class="iconbtn" title="Undo" aria-label="Undo this change" onclick={() => pick(value)}><Icon name="x" size={14} /></button>
     {:else if !isDefault && !disabled}
-      <button class="iconbtn" title="Set back to the BIOS default ({labelOf(item, item.default)})" aria-label="Set back to the default" onclick={() => pick(item.default)}><Icon name="undo" size={14} /></button>
+      <button class="iconbtn" title="Default: {labelOf(item, item.default)}" aria-label="Set back to the default" onclick={() => pick(item.default)}><Icon name="undo" size={14} /></button>
     {/if}
   </div>
 </div>

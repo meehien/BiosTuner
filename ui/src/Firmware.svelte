@@ -110,7 +110,7 @@
   </div>
 
   {#if putPath}
-    <div class="banner info"><Icon name="check" /><div><b>{putPath}</b> is ready for EZ Flash. The update resets every setting to its default; a snapshot of them was taken, and a .CMO saved now loads after the update.</div></div>
+    <div class="banner info"><Icon name="check" /><div>Written: <b>{putPath}</b>. The update resets all settings; snapshot taken. Save a .CMO before updating.</div></div>
   {/if}
 
   {#if checked}
@@ -142,8 +142,8 @@
           <div class="grow">
             <div class="chips">
               {#if cur}<span class="chip info">installed</span>{/if}
-              {#if !r.release}<span class="chip warn" title="ASUS lists it as a beta (not marked as a release)">beta</span>{/if}
-              {#if info?.catalogues?.includes(r.version)}<span class="chip ok" title="BiosTuner has the settings catalogue of this version">catalogue ready</span>{:else if vnum(r.version) > vnum(installed)}<span class="chip" title="After installing it, BiosTuner shows the settings but cannot write profiles until it has this version's catalogue">no catalogue yet</span>{/if}
+              {#if !r.release}<span class="chip warn" title="ASUS beta.">beta</span>{/if}
+              {#if info?.catalogues?.includes(r.version)}<span class="chip ok" title="BiosTuner has the settings catalogue of this version">catalogue ready</span>{:else if vnum(r.version) > vnum(installed)}<span class="chip" title="No catalogue for this version: .CMO writing disabled after the update.">no catalogue yet</span>{/if}
               {#if vnum(r.version) < vnum(installed)}<span class="chip">older</span>{/if}
               <span class="muted small">{r.size}</span>
             </div>
@@ -159,7 +159,7 @@
       {/each}
     </div>
   {/if}
-  <p class="muted small foot">If an update ever fails to start, ASUS’s BIOS FlashBack restores a BIOS from a USB stick without a working BIOS (rear panel button; the file needs BIOSRenamer’s name).</p>
+  <p class="muted small foot">Recovery: BIOS FlashBack (rear I/O button) flashes from a USB drive without a working BIOS. File name: BIOSRenamer.</p>
 </div>
 
 {#if confirm}
