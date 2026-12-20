@@ -541,7 +541,7 @@
   const nameOk = $derived(/^[A-Za-z0-9_-]{1,14}$/.test(saveName.trim()));
   async function doSave() {
     const edits = pendingList.map((p) => (typeof p.to === "string" ? { id: p.item.id, text: p.to } : { id: p.item.id, value: p.to }));
-    busy = "Writing…";
+    busy = "Saving…";
     try {
       const w = await invoke("write_cmo", { name: saveName.trim(), edits, replace: saveReplace });
       // The saved file is the new starting point: the changes are in it now.
@@ -651,9 +651,9 @@
       </label>
     </div>
     <div class="right">
-      <button class="tbtn seedchip" onclick={() => (dialog = { kind: "seed" })} title="Load the values from the BIOS, a .CMO or a snapshot. Now: {seed?.label ?? '…'}" aria-label="Load (now: {seed?.label ?? '…'})"><Icon name="file" size={14} />Load</button>
+      <button class="tbtn seedchip" onclick={() => (dialog = { kind: "seed" })} title="Load the values from the BIOS, a .CMO or a snapshot. Now: {seed?.label ?? '…'}" aria-label="Load (now: {seed?.label ?? '…'})"><Icon name="open" size={14} /><span>Load</span></button>
       <button class="tbtn write" disabled={!seed || !!busy || !!info?.nvram_error} onclick={openSave} title="Writes all settings with the changes to {info?.drive ?? 'the drive'}\NAME.CMO.">
-        <Icon name="check" size={14} />{busy || (pendingList.length ? `Save · ${pendingList.length}` : "Save")}
+        <Icon name="save" size={14} /><span>{busy || "Save"}</span>{#if pendingList.length && !busy}<b class="n" aria-label="{pendingList.length} changes">{pendingList.length}</b>{/if}
       </button>
       <button class="tbtn" class:on={!changesHidden} aria-label={changesHidden ? "Show the changes" : "Hide the changes"} title={changesHidden ? "Show the changes" : "Hide the changes"} onclick={toggleChanges}>
         <Icon name="panel" size={16} />{#if changesHidden && pendingList.length}<b class="n">{pendingList.length}</b>{/if}
@@ -1014,11 +1014,16 @@
   .tbtn { height: 24px; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; position: relative; }
   .tbtn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
   .tbtn.on { color: var(--text); }
-  .tbtn.write { background: var(--accent); color: #fff; padding: 0 12px; margin-right: 4px; min-width: 84px; justify-content: center; }
-  .tbtn.seedchip { border: 1px solid var(--line-2); color: var(--text); max-width: 220px; }
+  /* Load and Save: one size (the 96 px minimum width of Fluent buttons), icon and label centred as a group. */
+  .tbtn.seedchip, .tbtn.write { width: 96px; padding: 0 12px; justify-content: center; gap: 7px; border: 1px solid; line-height: 1; }
+  .tbtn.seedchip :global(svg), .tbtn.write :global(svg) { flex: none; display: block; }
+  .tbtn.seedchip span, .tbtn.write span { display: block; padding-bottom: 1px; }
+  .tbtn.seedchip { border-color: var(--line-2); background: #313131; color: var(--strong); }
+  .tbtn.seedchip:hover:not(:disabled) { background: #3a3a3a; }
+  .tbtn.write { border-color: var(--accent); background: var(--accent); color: #fff; margin-right: 4px; }
   .seedlabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tbtn.write:hover:not(:disabled) { background: var(--accent-2); color: #fff; }
-  .tbtn.write:disabled { background: #2d2d2d; color: var(--faint); cursor: default; }
+  .tbtn.write:hover:not(:disabled) { background: #026ec1; border-color: #026ec1; color: #fff; }
+  .tbtn.write:disabled { background: #2d2d2d; border-color: var(--line-2); color: var(--faint); cursor: default; }
   .tbtn .n { position: absolute; top: -2px; right: -4px; }
   .caps { display: flex; height: 32px; margin-left: 4px; }
   .caps button { width: 46px; border: 0; background: transparent; display: grid; place-items: center; cursor: default; }

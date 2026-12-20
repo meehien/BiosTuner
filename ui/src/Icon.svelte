@@ -25,6 +25,8 @@
     warn: '<path d="M8 1.8 14.6 13.5H1.4z" stroke-linejoin="round"/><path d="M8 6v4M8 11.6v.6"/>',
     info: '<circle cx="8" cy="8" r="6"/><path d="M8 7.2V11.5M8 4.6v.6"/>',
     restart: '<path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M12 1.5v3h-3"/>',
+    open: '<path d="M1.5 12.5V3h4l1.5 1.5H12V7"/><path d="M1.5 12.5 3.6 7H15l-2.1 5.5z" stroke-linejoin="round"/>',
+    save: '<path d="M2.5 2.5h9l2 2v9h-11z" stroke-linejoin="round"/><path d="M5 2.5V6h5V2.5M4.5 13.5v-4h7v4"/>',
     folder: '<path d="M1.5 3.5h4.5l1.5 1.5h7v8h-13z"/>',
     plus: '<path d="M8 3v10M3 8h10"/>',
     trash: '<path d="M2.5 4h11M6 4V2.5h4V4M3.8 4l.7 9.5h7l.7-9.5M6.5 6.5v5M9.5 6.5v5"/>',

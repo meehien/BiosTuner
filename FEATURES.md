@@ -2,6 +2,9 @@
 
 What each version added, with the issue it came from.
 
+## 0.8.4 (#21)
+- Load and Save in the title bar have one size (96x24 px, the minimum width of a Fluent button) with the icon and label centred as a group. Load has an open folder icon and Save a disk icon because most editors use these two. The number of changes is a badge on Save so the label does not change. Before this Load had a border and Save had none, and Save grew with the count of changes.
+
 ## 0.8.3 (#19)
 - The title bar has Load and Save as buttons (Load shows the current source of the values in its tip). The search box keeps 12 px from both sides at any window width, as it used to run into the Load button.
 
