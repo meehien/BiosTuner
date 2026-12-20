@@ -1,6 +1,10 @@
 //! The settings catalogue of one BIOS version: every setup question with its store (UEFI variable), offset, size,
 //! options, range, default, menu form and the BIOS's own show/hide conditions, plus how Windows can write it.
-//! Made by tools/make-catalog.py from the BIOS image; the one for BIOS 1805 is built into the program.
+//! Made by tools/make-catalog.py from the BIOS image (docs/new-bios-version.md). The catalogues in catalog/ are built
+//! into the program; a catalogue file (`BiosTuner-cli catalogue export`) carries one catalogue with its profile
+//! template and can be imported into BiosTunerData/catalogues, where it takes precedence over the built-in one.
+
+use std::path::{Path, PathBuf};
 
 use std::collections::HashMap;
 
@@ -123,6 +127,41 @@ pub struct Catalog {
     pub stores: Vec<Store>,
     pub forms: Vec<Form>,
     pub items: Vec<Item>,
+    /// The profile template (a .CMO with every settings block zeroed, base64) in a catalogue file; built-in
+    /// catalogues get theirs from TEMPLATES.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_template: Option<String>,
+}
+
+/// The catalogue the program uses, and where it came from.
+pub struct Loaded {
+    pub cat: Catalog,
+    /// The catalogue as JSON for the page (without the template).
+    pub json: String,
+    /// "built in" or the path of the imported catalogue file.
+    pub source: String,
+}
+
+/// A catalogue BiosTuner can use: built in or imported.
+#[derive(Clone, Debug, Serialize)]
+pub struct Available {
+    pub bios: String,
+    pub board: String,
+    pub source: String,
+    pub items: usize,
+    pub template: bool,
+}
+
+/// Board names compared without case, spaces or dashes ("ROG STRIX X870-I GAMING WIFI" = "ROG-STRIX-X870-I-GAMING-WIFI").
+pub fn same_board(a: &str, b: &str) -> bool {
+    let n = |s: &str| s.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+    n(a) == n(b)
+}
+
+/// The file name of a catalogue file: rog-strix-x870-i-gaming-wifi-bios-1805-settings-catalogue.json.
+pub fn file_name(cat: &Catalog) -> String {
+    let board: String = cat.board.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+    format!("{}-bios-{}-settings-catalogue.json", board.trim_matches('-'), cat.bios)
 }
 
 /// The built-in catalogues (BIOS version, JSON) of the ROG STRIX X870-I GAMING WIFI.
@@ -130,10 +169,6 @@ pub struct Catalog {
 /// zeroed (tools/make-profile-template.py). Profiles are written on it (cmo::render).
 pub const TEMPLATES: &[(&str, &[u8])] = &[("1805", include_bytes!("../../../catalog/1805/profile-template.cmo"))];
 
-/// The built-in profile template of this BIOS version, if there is one.
-pub fn profile_template(bios: &str) -> Option<&'static [u8]> {
-    TEMPLATES.iter().find(|(v, _)| *v == bios).map(|(_, t)| *t)
-}
 
 pub const BUILTIN: &[(&str, &str)] = &[
     ("1805", include_str!("../../../catalog/1805/catalog.json")),
@@ -151,21 +186,98 @@ impl Catalog {
 
     /// The catalogue of BIOS 1805 (tests and fallback).
     pub fn builtin() -> Catalog {
-        Catalog::parse(BUILTIN[0].1).expect("built-in catalogue")
+        Catalog::builtin_for(BUILTIN[0].0).expect("built-in catalogue")
     }
 
-    /// The JSON of the built-in catalogue for this BIOS version, if there is one.
-    pub fn json_for(bios: &str) -> Option<&'static str> {
-        BUILTIN.iter().find(|(v, _)| *v == bios).map(|(_, j)| *j)
-    }
-
-    /// The catalogue for the installed BIOS, or the newest built-in one (then nothing can be written).
-    pub fn for_bios(bios: &str) -> Catalog {
-        Catalog::parse(Catalog::json_for(bios).unwrap_or(BUILTIN[BUILTIN.len() - 1].1)).expect("built-in catalogue")
+    /// The built-in catalogue of this BIOS version with its profile template: the template of the same version, else
+    /// one of another version whose every block has the size of its store in this catalogue (the same layout).
+    pub fn builtin_for(bios: &str) -> Option<Catalog> {
+        let json = BUILTIN.iter().find(|(v, _)| *v == bios).map(|(_, j)| *j)?;
+        let mut c = Catalog::parse(json).ok()?;
+        let own = TEMPLATES.iter().find(|(v, _)| *v == bios).map(|(_, t)| *t);
+        let t = own.or_else(|| TEMPLATES.iter().map(|(_, t)| *t).find(|t| crate::cmo::template_fits_catalogue(&c, t)));
+        if let Some(t) = t {
+            c.set_template(t);
+        }
+        Some(c)
     }
 
     pub fn versions() -> Vec<&'static str> {
         BUILTIN.iter().map(|(v, _)| *v).collect()
+    }
+
+    /// The profile template (compressed .CMO) this catalogue carries.
+    pub fn template(&self) -> Option<Vec<u8>> {
+        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, self.profile_template.as_ref()?).ok()
+    }
+
+    /// Sets the profile template (a compressed .CMO with zeroed blocks).
+    pub fn set_template(&mut self, t: &[u8]) {
+        self.profile_template = Some(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, t));
+    }
+
+    /// The catalogue as a catalogue file: JSON with the profile template.
+    pub fn to_file(&self) -> Result<String> {
+        Ok(serde_json::to_string(self)?)
+    }
+
+    /// The catalogue for this PC: an imported catalogue file in `dir` for this board and BIOS version (the newest
+    /// one), else the built-in one, else the newest built-in one (then profiles are not written).
+    pub fn load_for(bios: &str, board: &str, dir: Option<&Path>) -> Loaded {
+        let mut files: Vec<(std::time::SystemTime, PathBuf)> = dir
+            .and_then(|d| std::fs::read_dir(d).ok())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("json")))
+            .map(|p| (std::fs::metadata(&p).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), p))
+            .collect();
+        files.sort_by(|a, b| b.0.cmp(&a.0));
+        for (_, p) in files {
+            if let Some(c) = std::fs::read_to_string(&p).ok().and_then(|j| Catalog::parse(&j).ok()) {
+                if c.bios == bios && same_board(&c.board, board) {
+                    let json = page_json(&c);
+                    return Loaded { cat: c, json, source: p.display().to_string() };
+                }
+            }
+        }
+        let c = Catalog::builtin_for(bios).unwrap_or_else(|| Catalog::builtin_for(BUILTIN[BUILTIN.len() - 1].0).expect("built-in catalogue"));
+        let json = BUILTIN.iter().find(|(v, _)| *v == c.bios).map(|(_, j)| j.to_string()).unwrap_or_default();
+        Loaded { cat: c, json, source: "built in".into() }
+    }
+
+    /// Every catalogue BiosTuner can use: the built-in ones and the files in `dir`.
+    pub fn available(dir: Option<&Path>) -> Vec<Available> {
+        let mut out: Vec<Available> = BUILTIN
+            .iter()
+            .filter_map(|(v, _)| Catalog::builtin_for(v))
+            .map(|c| Available { bios: c.bios.clone(), board: c.board.clone(), source: "built in".into(), items: c.items.len(), template: c.profile_template.is_some() })
+            .collect();
+        for e in dir.and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten() {
+            let p = e.path();
+            if let Some(c) = std::fs::read_to_string(&p).ok().and_then(|j| Catalog::parse(&j).ok()) {
+                out.push(Available { bios: c.bios.clone(), board: c.board.clone(), source: p.display().to_string(), items: c.items.len(), template: c.profile_template.is_some() });
+            }
+        }
+        out
+    }
+
+    /// Checks a catalogue file (board, items, a template that fits its stores) and copies it into `dir` under its
+    /// standard name. Returns the catalogue and where it went.
+    pub fn import(file: &Path, dir: &Path, board: &str) -> Result<(Catalog, PathBuf)> {
+        let json = std::fs::read_to_string(file).with_context(|| format!("read {}", file.display()))?;
+        let c = Catalog::parse(&json)?;
+        if !same_board(&c.board, board) {
+            bail!("the catalogue is for the {}, this board is the {board}", c.board);
+        }
+        if c.profile_template.is_some() && !c.template().is_some_and(|t| crate::cmo::template_fits_catalogue(&c, &t)) {
+            bail!("the catalogue's profile template does not fit its stores");
+        }
+        std::fs::create_dir_all(dir)?;
+        let to = dir.join(file_name(&c));
+        std::fs::write(&to, c.to_file()?).with_context(|| format!("write {}", to.display()))?;
+        Ok((c, to))
     }
 
     pub fn store(&self, name: &str) -> Option<&Store> {
@@ -187,4 +299,57 @@ impl Catalog {
         names.dedup();
         names.into_iter().filter_map(|n| self.store(n)).collect()
     }
+}
+
+/// A catalogue as the page reads it: without the profile template.
+fn page_json(c: &Catalog) -> String {
+    let mut c = c.clone();
+    c.profile_template = None;
+    serde_json::to_string(&c).unwrap_or_default()
+}
+
+/// What differs between two catalogues for a profile: store sizes, and settings of the profile's stores whose place,
+/// size, kind, options, range, step or default changed, or that one of them lacks. Empty = a profile of one sets the
+/// same fields, with the same meaning, under the other.
+pub fn compare(a: &Catalog, b: &Catalog) -> Vec<String> {
+    let mut out = Vec::new();
+    let prof = |c: &Catalog| -> Vec<String> { c.stores.iter().filter(|s| s.struct_name.is_some()).map(|s| s.name.clone()).collect() };
+    let (pa, pb) = (prof(a), prof(b));
+    for n in pa.iter().chain(pb.iter().filter(|n| !pa.contains(n))) {
+        let (sa, sb) = (a.store(n).and_then(|s| s.size), b.store(n).and_then(|s| s.size));
+        if sa != sb {
+            out.push(format!("store {n}: {sa:?} bytes in {}, {sb:?} in {}", a.bios, b.bios));
+        }
+    }
+    let ib = b.index();
+    for it in a.items.iter().filter(|i| i.store.as_ref().is_some_and(|s| pa.contains(s))) {
+        let Some(o) = ib.get(it.id.as_str()) else {
+            out.push(format!("{} ({}): only in {}", it.id, it.prompt.trim(), a.bios));
+            continue;
+        };
+        let mut what = vec![];
+        if (&it.store, it.offset, it.size) != (&o.store, o.offset, o.size) {
+            what.push("place");
+        }
+        if it.kind != o.kind {
+            what.push("kind");
+        }
+        if it.option_values() != o.option_values() {
+            what.push("options");
+        }
+        if (it.min, it.max, it.step) != (o.min, o.max, o.step) {
+            what.push("range");
+        }
+        if it.default != o.default {
+            what.push("default");
+        }
+        if !what.is_empty() {
+            out.push(format!("{} ({}): {}", it.id, it.prompt.trim(), what.join(", ")));
+        }
+    }
+    let ia = a.index();
+    for it in b.items.iter().filter(|i| i.store.as_ref().is_some_and(|s| pb.contains(s)) && !ia.contains_key(i.id.as_str())) {
+        out.push(format!("{} ({}): only in {}", it.id, it.prompt.trim(), b.bios));
+    }
+    out
 }

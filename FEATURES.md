@@ -1,5 +1,19 @@
 # BiosTuner features
 
+## 0.6.0 (#10)
+- Overview: cards can be moved (drag by the title), removed and added again; any BIOS page can be pinned as a card
+  (Pin to overview in its header) that lists its changed and non-default settings and opens it. Cards take only the
+  height they need (masonry grid). A four-step "how it works" strip, closable, back in Settings.
+- AMD Overclocking sits with the other BIOS menus; each top menu has a line on what it is for.
+- A copy button on every setting's name and page title (on hover), for looking an option up.
+- Profiles: "Read again" on the page and on the overview card.
+- Snapshots: explained on their page; their folder can be chosen (Settings or the Snapshots page), and existing
+  snapshots move with it (copied, compared, then removed).
+- Settings catalogue files: a catalogue with its profile template in one JSON file (`catalogue export|make`),
+  imported in Settings or with `catalogue import`; `catalogue compare` and `cmo template` for a new BIOS version;
+  the procedure in docs/new-bios-version.md (it rebuilds the 1817 catalogue byte for byte). The 1817 catalogue uses
+  the 1805 template (same store layout).
+
 ## 0.5.0 (#8, #9)
 - Profiles instead of writes: the values come from the BIOS now, a .CMO or a snapshot (the chip in the title bar);
   every setting of the profile's stores is editable, Ai Tweaker included; "Save .CMO" writes all settings with the

@@ -25,6 +25,12 @@ struct Settings {
     changes_hidden: bool,
     /// The drive profiles and BIOS files are put on ("F:").
     drive: Option<String>,
+    /// Where snapshots are kept (None: BiosTunerData/snapshots). The CLI reads it too (paths::snapshots_dir).
+    snapshot_dir: Option<String>,
+    /// The overview's cards in their order ("bios", "cpu", ..., "form:<page id>" for a pinned page); None: the default.
+    overview: Option<Vec<String>>,
+    /// The "how it works" strip on the overview is closed.
+    guide_hidden: bool,
 }
 
 /// What the values shown come from.
@@ -53,6 +59,9 @@ struct Seed {
 
 struct AppState {
     cat: Catalog,
+    /// The catalogue as the page reads it, and where it came from ("built in" or an imported file).
+    cat_json: String,
+    cat_source: String,
     data: Result<PathBuf, String>,
     nv: Result<Box<dyn Nvram>, String>,
     settings: Mutex<Settings>,
@@ -77,6 +86,18 @@ fn sub(st: &AppState, name: &str) -> Result<PathBuf, String> {
     let d = data(st)?.join(name);
     std::fs::create_dir_all(&d).map_err(err)?;
     Ok(d)
+}
+
+/// The snapshots folder: the chosen one, else BiosTunerData/snapshots.
+fn snap_dir(st: &AppState) -> Result<PathBuf, String> {
+    match st.settings.lock().unwrap().snapshot_dir.clone() {
+        Some(d) => {
+            let d = PathBuf::from(d);
+            std::fs::create_dir_all(&d).map_err(|e| format!("snapshots folder {}: {e}", d.display()))?;
+            Ok(d)
+        }
+        None => sub(st, "snapshots"),
+    }
 }
 
 fn nv<'a>(st: &'a AppState) -> Result<&'a dyn Nvram, String> {
@@ -118,8 +139,16 @@ struct Info {
     nvram_error: Option<String>,
     unreadable: Vec<String>,
     catalogues: Vec<&'static str>,
+    /// "built in" or the imported catalogue file in use.
+    catalogue_source: String,
+    catalogue_template: bool,
     changes_hidden: bool,
     drive: Option<String>,
+    snapshot_dir: String,
+    /// The snapshots folder is one the user chose.
+    snapshot_custom: bool,
+    overview: Option<Vec<String>>,
+    guide_hidden: bool,
     /// Stores a .CMO carries (settings outside them are shown only).
     profile_stores: Vec<String>,
 }
@@ -141,16 +170,85 @@ fn info(st: State<'_, AppState>) -> Info {
         nvram_error: st.nv.as_ref().err().cloned(),
         unreadable,
         catalogues: Catalog::versions(),
+        catalogue_source: st.cat_source.clone(),
+        catalogue_template: st.cat.profile_template.is_some(),
         changes_hidden: set.changes_hidden,
         drive: set.drive,
+        snapshot_dir: snap_dir(&st).map(|d| d.display().to_string()).unwrap_or_else(|e| e),
+        snapshot_custom: set.snapshot_dir.is_some(),
+        overview: set.overview,
+        guide_hidden: set.guide_hidden,
         profile_stores: cmo::profile_stores(&st.cat).into_iter().map(|(s, _)| s.to_string()).collect(),
     }
 }
 
 /// The whole catalogue of the installed BIOS (JSON text; parsed once by the UI).
 #[tauri::command]
-fn catalog(st: State<'_, AppState>) -> &'static str {
-    Catalog::json_for(&st.cat.bios).unwrap_or(biostuner_core::catalog::BUILTIN[0].1)
+fn catalog(st: State<'_, AppState>) -> String {
+    st.cat_json.clone()
+}
+
+/// The catalogues BiosTuner can use (built in and imported).
+#[tauri::command]
+fn catalogues(st: State<'_, AppState>) -> Vec<biostuner_core::catalog::Available> {
+    Catalog::available(sub(&st, "catalogues").ok().as_deref())
+}
+
+#[derive(Serialize)]
+struct Imported {
+    bios: String,
+    board: String,
+    items: usize,
+    path: String,
+    /// It is for the installed BIOS: BiosTuner uses it after a restart of the app.
+    for_this_bios: bool,
+}
+
+/// Checks a catalogue file and copies it into BiosTunerData/catalogues.
+#[tauri::command]
+fn catalogue_import(st: State<'_, AppState>, path: String) -> Result<Imported, String> {
+    let system = sys::system();
+    let (c, to) = Catalog::import(std::path::Path::new(&path), &sub(&st, "catalogues")?, &system.board).map_err(ferr)?;
+    Ok(Imported { bios: c.bios.clone(), board: c.board.clone(), items: c.items.len(), path: to.display().to_string(), for_this_bios: c.bios == system.bios })
+}
+
+/// Starts BiosTuner again (to use an imported catalogue).
+#[tauri::command]
+fn restart_app(app: tauri::AppHandle) {
+    save_settings(&app.state::<AppState>());
+    app.restart();
+}
+
+/// Moves the snapshots to another folder (None: back to BiosTunerData/snapshots): each snapshot is copied, compared
+/// and then removed from the old folder; the setting changes once all are moved.
+#[tauri::command]
+fn set_snapshot_dir(st: State<'_, AppState>, path: Option<String>) -> Result<String, String> {
+    let from = snap_dir(&st)?;
+    let to = match &path {
+        Some(p) => PathBuf::from(p),
+        None => data(&st)?.join("snapshots"),
+    };
+    std::fs::create_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
+    let same = std::fs::canonicalize(&from).ok() == std::fs::canonicalize(&to).ok();
+    if !same {
+        snapshot::move_all(&from, &to).map_err(ferr)?;
+    }
+    st.settings.lock().unwrap().snapshot_dir = path;
+    save_settings(&st);
+    Ok(to.display().to_string())
+}
+
+/// The overview's cards in their order.
+#[tauri::command]
+fn set_overview(st: State<'_, AppState>, cards: Vec<String>) {
+    st.settings.lock().unwrap().overview = Some(cards);
+    save_settings(&st);
+}
+
+#[tauri::command]
+fn set_guide_hidden(st: State<'_, AppState>, hidden: bool) {
+    st.settings.lock().unwrap().guide_hidden = hidden;
+    save_settings(&st);
 }
 
 #[derive(Serialize)]
@@ -220,7 +318,7 @@ fn seed_cmo(st: State<'_, AppState>, path: String) -> Result<SeedValues, String>
 fn seed_snapshot(st: State<'_, AppState>, name: String) -> Result<SeedValues, String> {
     let now = bios_state(&st)?;
     let mut state = now.clone();
-    state.stores.extend(snapshot::load(&st.cat, &sub(&st, "snapshots")?, &name).map_err(ferr)?.stores);
+    state.stores.extend(snapshot::load(&st.cat, &snap_dir(&st)?, &name).map_err(ferr)?.stores);
     let info = SeedInfo {
         kind: "snapshot".into(),
         label: format!("snapshot {name}"),
@@ -258,7 +356,7 @@ fn write_cmo(st: State<'_, AppState>, name: String, edits: Vec<cmo::Edit>, repla
     let profiles = sub(&st, "profiles")?;
     let mut others = cmo::files_in(&dir);
     others.extend(cmo::files_in(&profiles));
-    let (template, source) = cmo::choose_template(&st.cat, &sys::system().bios, &state, seed.text.as_deref(), &others).map_err(ferr)?;
+    let (template, source) = cmo::choose_template(&st.cat, &state, seed.text.as_deref(), &others).map_err(ferr)?;
     let bytes = cmo::render(&st.cat, &template, &state).map_err(ferr)?;
     std::fs::write(&target, &bytes).map_err(|e| format!("write {}: {e}", target.display()))?;
     if std::fs::read(&target).map_err(err)? != bytes {
@@ -335,20 +433,20 @@ fn live_now(st: State<'_, AppState>) -> live::Live {
 
 #[tauri::command]
 fn snapshots(st: State<'_, AppState>) -> Result<Vec<snapshot::Manifest>, String> {
-    Ok(snapshot::list(&sub(&st, "snapshots")?))
+    Ok(snapshot::list(&snap_dir(&st)?))
 }
 
 #[tauri::command]
 fn snapshot_take(st: State<'_, AppState>, reason: String) -> Result<String, String> {
     let s = bios_state(&st)?;
-    snapshot::take(&st.cat, &s, &sub(&st, "snapshots")?, &reason).map_err(err)
+    snapshot::take(&st.cat, &s, &snap_dir(&st)?, &reason).map_err(err)
 }
 
 /// Every setting that differs between a snapshot and now: (id, then, now).
 #[tauri::command]
 fn snapshot_diff(st: State<'_, AppState>, name: String) -> Result<Vec<(String, Option<u64>, Option<u64>)>, String> {
     let now = bios_state(&st)?;
-    let then = snapshot::load(&st.cat, &sub(&st, "snapshots")?, &name).map_err(err)?;
+    let then = snapshot::load(&st.cat, &snap_dir(&st)?, &name).map_err(err)?;
     Ok(st.cat.items.iter().filter_map(|i| {
         let (a, b) = (then.value(i), now.value(i));
         (a != b).then(|| (i.id.clone(), a, b))
@@ -357,7 +455,7 @@ fn snapshot_diff(st: State<'_, AppState>, name: String) -> Result<Vec<(String, O
 
 #[tauri::command]
 fn snapshot_delete(st: State<'_, AppState>, name: String) -> Result<(), String> {
-    snapshot::delete(&sub(&st, "snapshots")?, &name).map_err(err)
+    snapshot::delete(&snap_dir(&st)?, &name).map_err(err)
 }
 
 // ---- BIOS updates
@@ -390,7 +488,7 @@ async fn fw_download(app: tauri::AppHandle, release: firmware::Release) -> Resul
 fn fw_put(st: State<'_, AppState>, checked: firmware::Checked) -> Result<String, String> {
     let dir = drive_dir(&st)?;
     let s = bios_state(&st)?;
-    snapshot::take(&st.cat, &s, &sub(&st, "snapshots")?, &format!("before the BIOS update to {}", checked.version)).map_err(err)?;
+    snapshot::take(&st.cat, &s, &snap_dir(&st)?, &format!("before the BIOS update to {}", checked.version)).map_err(err)?;
     firmware::put_on_drive(&checked, &sub(&st, "firmware")?, &dir).map(|p| p.display().to_string()).map_err(ferr)
 }
 
@@ -451,6 +549,7 @@ fn open_folder(st: State<'_, AppState>, name: String) -> Result<(), String> {
     let d = match name.as_str() {
         "" => data(&st)?,
         "drive" => drive_dir(&st)?,
+        "snapshots" => snap_dir(&st)?,
         n => sub(&st, n)?,
     };
     std::process::Command::new("explorer.exe").arg(d).spawn().map_err(err)?;
@@ -486,11 +585,15 @@ fn main() {
     #[cfg(not(windows))]
     let nv: Result<Box<dyn Nvram>, String> = Err("Windows only".into());
     let place = settings.window;
+    let system = sys::system();
+    let loaded = Catalog::load_for(&system.bios, &system.board, data.as_ref().ok().map(|d| d.join("catalogues")).as_deref());
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
-            cat: Catalog::for_bios(&sys::system().bios),
+            cat: loaded.cat,
+            cat_json: loaded.json,
+            cat_source: loaded.source,
             data: data.clone(),
             nv,
             settings: Mutex::new(settings),
@@ -557,6 +660,12 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             info,
             catalog,
+            catalogues,
+            catalogue_import,
+            restart_app,
+            set_snapshot_dir,
+            set_overview,
+            set_guide_hidden,
             values,
             seed_bios,
             seed_cmo,

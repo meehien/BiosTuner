@@ -40,19 +40,55 @@ fn render_reproduces_asus_file() {
     assert_eq!(out, raw);
 }
 
-/// The built-in 1805 template holds no settings; written on it, oc200co's stores read back unchanged.
+/// The built-in 1805 template holds no settings; written on it, oc200co's stores read back unchanged. The 1817
+/// catalogue has the same store layout, so it carries the same template.
 #[test]
 fn render_on_builtin_template() {
     let cat = Catalog::builtin();
     let (_, c) = oc200co();
-    let t = cmo::builtin_template("1805").expect("1805 template");
-    let empty = cmo::parse(biostuner_core::catalog::profile_template("1805").unwrap()).unwrap();
+    let t = cmo::catalogue_template(&cat).expect("1805 template");
+    let empty = cmo::parse(&cat.template().unwrap()).unwrap();
     assert!(empty.structs.values().all(|b| b.iter().all(|x| *x == 0)), "the template keeps settings");
     let state = c.state(&cat);
     assert!(cmo::template_fits(&cat, &t, &state));
     let back = cmo::parse(&cmo::render(&cat, &t, &state).unwrap()).unwrap();
     assert_eq!(back.structs, c.structs);
-    assert!(cmo::builtin_template("1817").is_none());
+    let c1817 = Catalog::builtin_for("1817").unwrap();
+    assert_eq!(c1817.template(), cat.template());
+    assert!(biostuner_core::catalog::compare(&cat, &c1817).is_empty());
+}
+
+/// A template made from oc200co (a profile the BIOS saved) is the committed 1805 template's text.
+#[test]
+fn make_template_from_a_bios_profile() {
+    let (raw, _) = oc200co();
+    let t = cmo::make_template(&raw).unwrap();
+    let cat = Catalog::builtin();
+    assert_eq!(cmo::parse(&t).unwrap().text, cmo::parse(&cat.template().unwrap()).unwrap().text);
+    assert!(cmo::template_fits_catalogue(&cat, &t));
+}
+
+/// A catalogue file carries the catalogue and its template; importing checks the board and keeps it under its name;
+/// the imported file then wins over the built-in catalogue.
+#[test]
+fn catalogue_file_export_and_import() {
+    use biostuner_core::catalog;
+    let cat = Catalog::builtin();
+    let dir = std::env::temp_dir().join(format!("biostuner-cat-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("export.json");
+    std::fs::write(&file, cat.to_file().unwrap()).unwrap();
+    assert!(Catalog::import(&file, &dir.join("catalogues"), "ASUS PRIME B650").is_err());
+    let (c, to) = Catalog::import(&file, &dir.join("catalogues"), "ROG STRIX X870-I GAMING WIFI").unwrap();
+    assert_eq!(to.file_name().unwrap(), "rog-strix-x870-i-gaming-wifi-bios-1805-settings-catalogue.json");
+    assert_eq!(c.template(), cat.template());
+    let l = Catalog::load_for("1805", "ROG-STRIX-X870-I-GAMING-WIFI", Some(&dir.join("catalogues")));
+    assert_eq!(l.source, to.display().to_string());
+    assert!(!l.json.contains("profile_template"));
+    assert_eq!(Catalog::load_for("1805", "ROG STRIX X870-I GAMING WIFI", None).source, "built in");
+    assert_eq!(catalog::Catalog::available(Some(&dir.join("catalogues"))).len(), catalog::BUILTIN.len() + 1);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Edits: a number (Ai Tweaker core 13 magnitude), a text field with its number partner (Ai Tweaker Tcl), and the

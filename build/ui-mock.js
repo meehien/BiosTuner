@@ -17,6 +17,9 @@ const drives = [
   { letter: "F:", label: "", fs: "FAT32", kind: "removable", size: 15986589696, free: 15952863232 },
 ];
 window.mockWritten = null;
+window.mockOverview = null;
+window.mockSnapDir = null;
+window.mockCalls = {};
 window.mockDrive = window.MOCK_NO_DRIVE ? null : "F:";
 const onDrive = [["ROG-STRIX-X870-I-GAMING-WIFI-ASUS-1805.CAP", 33558528]];
 // Events: the page's listen() registers a callback id; mockEmit delivers a payload to every listener of an event.
@@ -37,12 +40,16 @@ window.__TAURI_INTERNALS__ = {
   transformCallback: (cb) => { const id = ++n; cbs[id] = cb; return id; },
   unregisterCallback: () => {},
   invoke: async (cmd, args) => {
+    window.mockCalls[cmd] = (window.mockCalls[cmd] ?? 0) + 1;
     if (cmd === "plugin:event|listen") { (listeners[args.event] ??= []).push(args.handler); return args.handler; }
     if (cmd.startsWith("plugin:") && cmd !== "plugin:dialog|open") return cmd.includes("is_maximized") ? false : null;
     switch (cmd) {
       case "info": return { system: { bios: "1805", bios_date: "09/18/2026", board: "ROG STRIX X870-I GAMING WIFI", vendor: "ASUSTeK COMPUTER INC.", admin: true },
         bios_matches: window.MOCK_BIOS ? false : true, catalogue_bios: "1805", catalogue_board: "ROG STRIX X870-I GAMING WIFI", data_dir: "D:\\Tools\\BiosTuner\\BiosTunerData", nvram_error: null, unreadable: [], catalogues: ["1805", "1817"],
         changes_hidden: !!window.MOCK_HIDDEN, drive: window.mockDrive,
+        catalogue_source: "built in", catalogue_template: true,
+        snapshot_dir: window.mockSnapDir ?? "D:\\Tools\\BiosTuner\\BiosTunerData\\snapshots", snapshot_custom: !!window.mockSnapDir,
+        overview: window.MOCK_OVERVIEW ?? null, guide_hidden: false,
         profile_stores: ["AMD_PBS_SETUP", "AMITSESetup", "AmdSetupRPL", "AodSetupRpl", "AsusHwmSetupOneof", "AsusQFanSetupData", "NetworkStackVar", "Setup", "SetupLedData", "UsbSupport", "VARSTORE_OCMR_SETTINGS_NAME"] };
       case "catalog": return fetchText("/catalog.json");
       case "values": return seedValues();
@@ -71,7 +78,17 @@ window.__TAURI_INTERNALS__ = {
       case "fw_download": return { version: args.release.version, path: "D:\\Tools\\BiosTuner\\BiosTunerData\\firmware\\1817\\1817.cap", size: 33556480, sha256: "b210c670" + "0".repeat(56), sha256_matches: true, cap_sha256: "c".repeat(64), cap_name: `ROG-STRIX-X870-I-GAMING-WIFI-ASUS-${args.release.version}.CAP`, capsule_ok: true, board_in_capsule: "ROG-STRIX-X870-I-GAMING-WIFI", board_matches: true, project: "A5573", notes: [] };
       case "fw_put": { const name = args.checked.cap_name; if (!onDrive.some((f) => f[0] === name)) onDrive.push([name, 33558528]); return `${window.mockDrive}\\${name}`; }
       case "fw_remove": { const k = onDrive.findIndex((f) => f[0] === args.name); if (k >= 0) onDrive.splice(k, 1); return null; }
-      case "plugin:dialog|open": return "F:\\oc200co.CMO";
+      case "plugin:dialog|open": {
+        const o = args.options ?? {};
+        if (o.directory) return "E:\\BiosTuner snapshots";
+        if ((o.filters ?? []).some((f) => f.extensions.includes("json"))) return "C:\\Users\\M\\Downloads\\rog-strix-x870-i-gaming-wifi-bios-1817-settings-catalogue.json";
+        return "F:\\oc200co.CMO";
+      }
+      case "catalogues": return [{ bios: "1805", board: "ROG STRIX X870-I GAMING WIFI", source: "built in", items: 2926, template: true }, { bios: "1817", board: "ROG STRIX X870-I GAMING WIFI", source: "built in", items: 2926, template: true }];
+      case "catalogue_import": window.mockImported = args.path; return { bios: "1805", board: "ROG STRIX X870-I GAMING WIFI", items: 2926, path: "D:\\Tools\\BiosTuner\\BiosTunerData\\catalogues\\rog-strix-x870-i-gaming-wifi-bios-1805-settings-catalogue.json", for_this_bios: true };
+      case "set_snapshot_dir": window.mockSnapDir = args.path; return args.path ?? "D:\\Tools\\BiosTuner\\BiosTunerData\\snapshots";
+      case "set_overview": window.mockOverview = args.cards; return null;
+      case "set_guide_hidden": window.mockGuideHidden = args.hidden; return null;
       default: return null;
     }
   },

@@ -75,6 +75,9 @@ const views = [
   ["11-snapshots", async (p) => { await nav(p, "Snapshots"); await p.waitForSelector(".row"); await p.locator(".row", { hasText: "before the BIOS update" }).locator("text=Compare").click(); await p.waitForSelector(".diff .drow"); }],
   ["12-profiles", async (p) => {
     await nav(p, "Profiles"); await p.waitForSelector(".row:has-text('oc200co')");
+    const before = await p.evaluate(() => window.mockCalls.profiles);
+    await p.click("button:has-text('Read again')"); await p.waitForSelector("button:has-text('Read again'):not([disabled])");
+    if (await p.evaluate(() => window.mockCalls.profiles) !== before + 1) throw new Error("Read again did not read the profiles");
     await p.locator(".row", { hasText: "oc200co" }).locator("text=Start from it").click();
     await p.waitForSelector(".seedchip:has-text('oc200co.CMO')");
   }],
@@ -125,6 +128,60 @@ const views = [
     const t = await p.locator(".crow .t").allTextContents();
     if (t.length !== 16) throw new Error(`expected 16 changes, got ${t.length}: ${t.join(", ")}`);
   }],
+  ["20-copy-a-name", async (p) => {
+    await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('Precision Boost Overdrive')");
+    const row = p.locator(".setting", { hasText: "PPT Limit" }).first();
+    await row.hover(); await row.locator(".copy").click();
+    await p.waitForSelector(".setting .copy.done");
+    const t = await p.evaluate(() => navigator.clipboard.readText());
+    if (!t.startsWith("PPT Limit")) throw new Error("clipboard: " + t);
+    await p.hover(".pagehead h1"); await p.click(".pagehead .copy");
+    if (await p.evaluate(() => navigator.clipboard.readText()) !== "Precision Boost Overdrive") throw new Error("page title not copied");
+  }],
+  ["21-pin-a-page", async (p) => {
+    await nav(p, "Ai Tweaker"); await p.click(".subform:has-text('DRAM Timing Control')");
+    await p.click("button:has-text('Pin to overview')"); await p.waitForSelector("button.pinbtn:has-text('Pinned')");
+    const o = await p.evaluate(() => window.mockOverview);
+    if (!o || !o.some((c) => c.startsWith("form:"))) throw new Error("not saved: " + JSON.stringify(o));
+    await nav(p, "Overview");
+    const card = p.locator(".cell", { has: p.locator(".ctitle", { hasText: "DRAM Timing Control" }) });
+    await card.locator(".kv").waitFor();
+    await card.locator("text=Open").click(); await p.waitForSelector("h1:has-text('DRAM Timing Control')");
+  }],
+  ["22-move-a-card", async (p) => {
+    await p.waitForSelector(".cell[data-card=profiles] h3");
+    await p.dragAndDrop(".cell[data-card=profiles] h3", ".cell[data-card=bios]", { targetPosition: { x: 8, y: 20 } });
+    await p.waitForFunction(() => window.mockOverview && window.mockOverview[0] === "profiles");
+    const first = await p.locator(".grid .cell").first().getAttribute("data-card");
+    if (first !== "profiles") throw new Error("first card " + first);
+  }],
+  ["23-remove-and-add-a-card", async (p) => {
+    const cpu = p.locator(".cell[data-card=cpu]");
+    await cpu.hover(); await cpu.locator(".cremove").click();
+    if (await p.locator(".cell[data-card=cpu]").count()) throw new Error("the CPU card is still there");
+    await p.click(".addcard"); await p.click(".dialog .choice:has-text('CPU now')");
+    await p.waitForSelector(".cell[data-card=cpu]");
+    const o = await p.evaluate(() => window.mockOverview);
+    if (o[o.length - 1] !== "cpu") throw new Error("order " + JSON.stringify(o));
+  }],
+  ["24-snapshot-folder", async (p) => {
+    await nav(p, "Snapshots"); await p.click(".folderline >> text=Change…");
+    await p.waitForSelector(".folderline:has-text('E:\\\\BiosTuner snapshots')");
+    if (await p.evaluate(() => window.mockSnapDir) !== "E:\\BiosTuner snapshots") throw new Error("not saved");
+    await nav(p, "Settings"); await p.waitForSelector(".row:has-text('Snapshots folder') button:has-text('Default')");
+  }],
+  ["25-import-a-catalogue", async (p) => {
+    await nav(p, "Settings"); await p.waitForSelector(".row:has-text('Available: BIOS 1805')");
+    await p.click(".row:has-text('Settings catalogue') button:has-text('Import…')");
+    await p.waitForSelector(".dialog:has-text('Catalogue for BIOS 1805 imported')"); await p.waitForSelector(".dialog button:has-text('Start BiosTuner again')");
+    if (!(await p.evaluate(() => window.mockImported)).endsWith("settings-catalogue.json")) throw new Error("import path");
+  }],
+  ["26-guide", async (p) => {
+    await p.waitForSelector(".guide:has-text('Load it in the BIOS')");
+    await p.click(".guide .gclose");
+    if (await p.locator(".guide").count()) throw new Error("guide still shown");
+    if (await p.evaluate(() => window.mockGuideHidden) !== true) throw new Error("not saved");
+  }],
   // Layout stability: nothing may move or change size on hover, on a change, on live samples or when data arrives.
   ["19-layout-stability", async (p) => {
     // Positions in the page's content (main's scroll added back), so scrolling to reach an element is not a "move".
@@ -135,10 +192,10 @@ const views = [
     };
     // Overview, measured while snapshots and profiles are still loading (MOCK_SLOW), then after, then during live samples.
     await p.waitForSelector(".card");
-    const cards = ".grid > .card, .grid > .card .big, .grid > .card .kv > span, .grid > .card .note";
-    const before = await rects(".grid > .card");
+    const cards = ".grid .card, .grid .card .big, .grid .card .kv > span, .grid .card .note";
+    const before = await rects(".grid .card");
     await p.waitForSelector(".card:has-text('before the BIOS update')");
-    same("overview cards after loading", before, await rects(".grid > .card"));
+    same("overview cards after loading", before, await rects(".grid .card"));
     const live0 = await rects(cards);
     const samples = [
       { package_w: 47.3, core_mhz: [5303], utility_pct: 4.8 }, { package_w: 151.9, core_mhz: [3000, 5711], utility_pct: 100.0 },
@@ -192,7 +249,7 @@ srv.listen(0, async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || "/usr/bin/chromium", args: ["--no-sandbox"] });
   let failed = 0;
   for (const [name, act, opts] of views) {
-    const ctx = await browser.newContext({ viewport: { width: 1360, height: 860 }, deviceScaleFactor: scale, colorScheme: "dark" });
+    const ctx = await browser.newContext({ viewport: { width: 1360, height: 860 }, deviceScaleFactor: scale, colorScheme: "dark", permissions: ["clipboard-read", "clipboard-write"] });
     const p = await ctx.newPage();
     const errors = [];
     p.on("pageerror", (e) => errors.push(String(e)));

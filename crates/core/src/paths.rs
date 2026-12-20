@@ -31,3 +31,19 @@ pub fn sub(name: &str) -> Result<PathBuf> {
     std::fs::create_dir_all(&d).with_context(|| format!("cannot create {}", d.display()))?;
     Ok(d)
 }
+
+/// The folder snapshots are kept in: the one chosen in the app's settings (settings.json, "snapshot_dir"), else
+/// BiosTunerData/snapshots.
+pub fn snapshots_dir() -> Result<PathBuf> {
+    let chosen = std::fs::read(data_dir()?.join("settings.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| v.get("snapshot_dir")?.as_str().map(PathBuf::from));
+    match chosen {
+        Some(d) => {
+            std::fs::create_dir_all(&d).with_context(|| format!("cannot create {}", d.display()))?;
+            Ok(d)
+        }
+        None => sub("snapshots"),
+    }
+}
