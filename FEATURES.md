@@ -1,5 +1,9 @@
 # BiosTuner features
 
+## 0.8.3 (#19)
+- Title bar: "Load" (the source of the values; the current one in its tip) and "Save"; the side columns are never
+  narrower than their buttons, and the search keeps 12 px from both (it touched the Load button).
+
 ## 0.8.2 (#17)
 - Card close button in the title row (its own slot at the right edge, after Open, shown on hover); the Curve
   Optimizer footer in full when the card is two cells wide; while a card is moved one outline covers every cell it
