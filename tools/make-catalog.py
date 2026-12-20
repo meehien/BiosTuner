@@ -87,6 +87,10 @@ def parse(key, path):
             pending = None
             continue
         if pending is not None and op in EXPR:
+            # An expression opcode can open a scope of its own (scope bit, e.g. "12 86" EqIdVal); its End closes that
+            # scope, not the condition, so it goes on the stack like any other scope.
+            if scoped:
+                stack.append((op, None))
             if op == 'EqIdVal':
                 pending['e'].append(['eq', f'{key}/{field(text, "QuestionId", False)}', num(field(text, 'Value', False))])
             elif op == 'EqIdValList':
