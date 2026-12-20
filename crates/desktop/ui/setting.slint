@@ -1,0 +1,353 @@
+// One setting: its name and help on the left, the control on the right. A pending change shows a bar on the left
+// edge and the value it replaces; a value that differs from the BIOS default can be set back to it. The row keeps
+// its size: help is two lines (expanded only by clicking "more"), and the line under the control always exists and
+// carries the range, the value being replaced or an input error.
+
+import { C, Icon, TipOn } from "theme.slint";
+import { SettingData, CoreData } from "types.slint";
+import { IconBtn, Chip, Seg, Select, Field } from "widgets.slint";
+import { Icons } from "icons.slint";
+
+// A small copy button: puts the text on the clipboard and shows a tick for 1.2 s.
+export component CopyBtn inherits Rectangle {
+    in property <string> label;
+    in property <bool> shown;
+    callback copy();
+    property <bool> done;
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+    background: ta.has-hover ? C.hover : transparent;
+    opacity: shown || done ? 1 : 0;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { copy(); }
+    Icon { d: done ? Icons.check : Icons.copy; size: 12px; color: done ? C.ok : ta.has-hover ? C.text : C.faint; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.copy();
+            root.done = true;
+        }
+    }
+    Timer {
+        interval: 1200ms;
+        running: root.done;
+        triggered => { root.done = false; }
+    }
+    TipOn { tip: done ? "Copied" : label; hover: ta.has-hover; at-x: ta.absolute-position.x + ta.mouse-x; at-y: ta.absolute-position.y + 24px; }
+}
+
+export component SettingRow inherits Rectangle {
+    in property <SettingData> s;
+    in property <bool> narrow;
+    callback pick(string, int);
+    callback commit(string, string);
+    callback undo(string);
+    callback reset(string);
+    callback help(string);
+    callback go-path(string);
+    callback copy(string);
+
+    property <length> ctl-w: narrow ? 210px : 260px;
+    property <length> gap: narrow ? 12px : 16px;
+    background: hover.has-hover ? #282829 : C.panel;
+    height: max(lay.preferred-height, 0px);
+    accessible-role: groupbox;
+    accessible-label: s.pre + s.hit + s.post;
+    hover := TouchArea { }
+    if s.pending: Rectangle { x: 0; y: 6px; width: 3px; height: parent.height - 12px; border-radius: 2px; background: C.pending; }
+    lay := HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 12px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: gap;
+        // name, path, help
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 8px;
+                height: 20px;
+                alignment: start;
+                HorizontalLayout {
+                    spacing: 0;
+                    Text { text: s.pre; color: s.greyed ? C.muted : s.locked ? C.text : C.strong; vertical-alignment: center; overflow: elide; }
+                    if s.hit != "": Rectangle {
+                        background: #613214;
+                        border-radius: 2px;
+                        width: ht.preferred-width;
+                        ht := Text { text: s.hit; color: C.strong; vertical-alignment: center; }
+                    }
+                    if s.post != "": Text { text: s.post; color: s.greyed ? C.muted : s.locked ? C.text : C.strong; vertical-alignment: center; overflow: elide; }
+                }
+                if s.locked: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 12px;
+                        height: 12px;
+                        Icon { d: Icons.lock; size: 12px; color: C.faint; }
+                        lta := TouchArea { }
+                        TipOn { tip: s.lock-tip; hover: lta.has-hover; at-x: lta.absolute-position.x; at-y: lta.absolute-position.y + 16px; }
+                    }
+                }
+                if s.changed: VerticalLayout {
+                    alignment: center;
+                    Chip { text: "changed"; tip: s.changed-tip; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    CopyBtn {
+                        shown: hover.has-hover;
+                        label: "Copy “" + s.pre + s.hit + s.post + "”";
+                        copy => { root.copy(s.pre + s.hit + s.post); }
+                    }
+                }
+            }
+            if s.path != "": HorizontalLayout {
+                alignment: start;
+                pt := Text {
+                    text: s.path;
+                    font-size: 11px;
+                    color: C.accent2;
+                    overflow: elide;
+                    pta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.go-path(s.id); }
+                    }
+                }
+            }
+            if s.help != "": Rectangle {
+                height: s.help-open ? full.preferred-height : min(full.preferred-height, 36px);
+                // The whole text, measured: more than two lines gets "more".
+                full := Text {
+                    y: 0;
+                    width: parent.width;
+                    text: s.help;
+                    wrap: word-wrap;
+                    font-size: 12px;
+                    color: C.muted;
+                    visible: false;
+                }
+                property <bool> clamped: full.preferred-height > 37px;
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: s.help;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    font-size: 12px;
+                    color: C.muted;
+                    vertical-alignment: top;
+                }
+                if clamped && !s.help-open: Rectangle {
+                    x: parent.width - 60px;
+                    y: parent.height - 18px;
+                    width: 60px;
+                    height: 18px;
+                    background: @linear-gradient(90deg, #25252600 0%, (hover.has-hover ? #282829 : C.panel) 45%);
+                    Text {
+                        x: parent.width - self.preferred-width;
+                        text: "more";
+                        font-size: 11px;
+                        color: C.accent2;
+                        vertical-alignment: center;
+                        height: parent.height;
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.help(s.id); }
+                    }
+                }
+            }
+            if s.help != "" && s.help-open: HorizontalLayout {
+                alignment: start;
+                Text {
+                    text: "less";
+                    font-size: 11px;
+                    color: C.accent2;
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.help(s.id); }
+                    }
+                }
+            }
+        }
+        // control, and the line under it
+        VerticalLayout {
+            width: ctl-w;
+            alignment: center;
+            spacing: 3px;
+            if s.ctl == "seg": Seg {
+                options: s.options;
+                selected: s.selected;
+                enabled: !s.disabled;
+                label: s.pre + s.hit + s.post;
+                picked(i) => { root.pick(s.id, i); }
+            }
+            if s.ctl == "select": Select {
+                options: s.options;
+                selected: s.selected;
+                current: s.value;
+                enabled: !s.disabled;
+                label: s.pre + s.hit + s.post;
+                picked(i) => { root.pick(s.id, i); }
+            }
+            if s.ctl == "num": HorizontalLayout {
+                spacing: 0;
+                Field {
+                    value: s.value;
+                    enabled: !s.disabled;
+                    mono: true;
+                    align-right: true;
+                    square-right: s.unit != "";
+                    text-color: s.pending ? C.pending : C.strong;
+                    label: s.pre + s.hit + s.post;
+                    commit(t) => { root.commit(s.id, t); }
+                }
+                if s.unit != "": Rectangle {
+                    width: ut.preferred-width + 16px;
+                    height: 28px;
+                    border-width: 1px;
+                    border-color: C.line2;
+                    background: C.panel2;
+                    ut := Text { text: s.unit; font-size: 12px; color: C.muted; }
+                }
+            }
+            if s.ctl == "text": Field {
+                value: s.value;
+                enabled: !s.greyed;
+                mono: true;
+                align-right: true;
+                text-color: s.pending ? C.pending : C.strong;
+                label: s.pre + s.hit + s.post;
+                commit(t) => { root.commit(s.id, t); }
+            }
+            if s.ctl == "textro" || s.ctl == "unread" || s.ctl == "other": Text {
+                height: 28px;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                text: s.value;
+                font-family: s.ctl == "textro" ? C.mono : "";
+                font-size: s.ctl == "textro" ? 12px : 13px;
+                color: s.ctl == "textro" ? C.text : C.muted;
+            }
+            Rectangle {
+                height: 15px;
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    text: s.hint;
+                    font-size: 11px;
+                    color: s.hint-kind == "err" ? C.bad : s.hint-kind == "pend" ? C.pending : C.faint;
+                    overflow: elide;
+                }
+                hta := TouchArea { }
+                TipOn { tip: s.hint-tip; hover: hta.has-hover; at-x: hta.absolute-position.x + hta.mouse-x; at-y: hta.absolute-position.y + 18px; }
+            }
+        }
+        // undo or back to the default
+        VerticalLayout {
+            width: 28px;
+            alignment: center;
+            if s.undo: IconBtn {
+                size: 26px;
+                icon: Icons.x;
+                tip: "Undo";
+                label: "Undo this change";
+                clicked => { root.undo(s.id); }
+            }
+            if !s.undo && s.reset: IconBtn {
+                size: 26px;
+                icon: Icons.undo;
+                tip: s.reset-tip;
+                label: "Set back to the default";
+                clicked => { root.reset(s.id); }
+            }
+        }
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: C.line; }
+}
+
+// AMD Overclocking's per-core Curve Optimizer as one signed number per core (-12 = Negative 12), the way it is tuned,
+// instead of 32 separate sign and magnitude lines. Shows another menu's stored value next to each core.
+export component CoreGrid inherits Rectangle {
+    in property <[CoreData]> cores;
+    in property <string> ref-label;
+    callback step(int, int);
+    callback commit(int, string);
+    property <length> cw: (root.width - 3 * 8px) / 4;
+    height: ceil(cores.length / 4) * (64px + 8px) - 8px;
+    for c[i] in cores: Rectangle {
+        x: mod(i, 4) * (cw + 8px);
+        y: floor(i / 4) * (64px + 8px);
+        width: cw;
+        height: 64px;
+        background: C.panel;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: c.pending ? #6b5a3a : C.line2;
+        if c.pending: Rectangle { x: -1px; y: 8px; width: 3px; height: parent.height - 16px; border-radius: 2px; background: C.pending; }
+        Text { x: 10px; y: 8px; text: "Core " + c.k; font-size: 12px; font-weight: 600; color: C.strong; }
+        Text {
+            x: parent.width - 10px - self.preferred-width;
+            y: 9px;
+            text: c.err != "" ? c.err : c.ref != "" ? root.ref-label + " " + c.ref : "";
+            font-size: 11px;
+            color: c.err != "" ? C.bad : C.faint;
+        }
+        HorizontalLayout {
+            x: 10px;
+            y: 28px;
+            width: parent.width - 20px;
+            height: 28px;
+            spacing: 0;
+            Rectangle {
+                width: 28px;
+                border-width: 1px;
+                border-color: C.line2;
+                background: dta.has-hover ? C.hover : C.panel2;
+                border-top-left-radius: 4px;
+                border-bottom-left-radius: 4px;
+                accessible-role: button;
+                accessible-label: "Core " + c.k + " one lower";
+                accessible-action-default => { root.step(c.k, -1); }
+                Text { text: "−"; font-size: 14px; color: dta.has-hover ? C.text : C.muted; }
+                dta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.step(c.k, -1); }
+                }
+            }
+            Field {
+                value: c.value;
+                mono: true;
+                align-center: true;
+                square-left: true;
+                square-right: true;
+                text-color: c.pending ? C.pending : C.strong;
+                label: "Core " + c.k + " Curve Optimizer";
+                commit(t) => { root.commit(c.k, t); }
+            }
+            Rectangle {
+                width: 28px;
+                border-width: 1px;
+                border-color: C.line2;
+                background: uta.has-hover ? C.hover : C.panel2;
+                border-top-right-radius: 4px;
+                border-bottom-right-radius: 4px;
+                accessible-role: button;
+                accessible-label: "Core " + c.k + " one higher";
+                accessible-action-default => { root.step(c.k, 1); }
+                Text { text: "+"; font-size: 14px; color: uta.has-hover ? C.text : C.muted; }
+                uta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.step(c.k, 1); }
+                }
+            }
+        }
+    }
+}

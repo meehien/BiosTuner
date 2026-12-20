@@ -35,8 +35,9 @@ Everything the app keeps is in a `BiosTunerData` folder next to the program (set
 | File | What it is |
 |---|---|
 | `BiosTuner.exe` | the app |
+| `BiosTuner-Slint.exe` | the same app with a UI in Slint, which the program draws itself without WebView2 (being tried, #22) |
 | `BiosTuner-cli.exe` | the same functions from the command line |
-| `WebView2Loader.dll` | loads the WebView2 runtime that comes with Windows 10 and 11 |
+| `WebView2Loader.dll` | loads the WebView2 runtime that comes with Windows 10 and 11 (only BiosTuner.exe needs it) |
 
 ## Command line
 
@@ -59,7 +60,7 @@ BiosTuner-cli set ID=VALUE... [--dry-run]
 
 ## Building
 
-The Windows binaries are cross-compiled on Linux with MinGW (`x86_64-pc-windows-gnu`). `build/Containerfile` has everything needed (Rust, MinGW, Node and Chromium). From the root of the repository:
+The Windows binaries are cross-compiled on Linux with MinGW (`x86_64-pc-windows-gnu`). `build/Containerfile` has everything needed (Rust, MinGW, Node and Chromium, of which the Slint app needs only the first two). From the root of the repository:
 
 ```
 cd ui && npm install && npm run build && cd ..
@@ -68,6 +69,14 @@ cargo build --release --target x86_64-pc-windows-gnu --workspace
 ```
 
 The tests that need a profile read the file given in `BIOSTUNER_TEST_CMO` and are skipped without it. `node build/layout-test.mjs` checks the placement of the overview cards and `node build/ui-shots.js OUT` checks the UI in Chromium against a mocked backend (`build/ui-mock.js`), failing on any error in the page.
+
+The Slint app (the desktop crate) builds without Node because its whole UI is Rust and Slint. Its checks run the window on the testing backend of Slint against the same mocked backend, which is written in Rust there. The third command draws every view into a folder as PNG files, which is how I look at a change to the UI.
+
+```
+cargo build --release --target x86_64-pc-windows-gnu -p biostuner-desktop
+cargo test -p biostuner-desktop --features mock
+cargo run -p biostuner-desktop --features mock --bin biostuner-shots OUT
+```
 
 ## Licence
 

@@ -1,0 +1,157 @@
+// The data the program hands to the UI (src/app.rs fills it).
+
+// A piece of a footer line; b: bold.
+export struct Seg { t: string, b: bool }
+
+// A line of a card: label and value; or a row of a list card.
+export struct KV { k: string, v: string, pend: bool, mono: bool, tip: string }
+
+// One core of the Curve Optimizer card: its value as text and the bar (frac: -1..1 of the scale).
+export struct Bar { k: int, v: string, frac: float }
+
+export struct CardData {
+    id: string,
+    icon: string,
+    title: string,
+    src: string,
+    src-tip: string,
+    has-open: bool,
+    has-head: bool,
+    label: string,
+    big: string,
+    unit: string,
+    cap: string,
+    pend: bool,
+    rows: [KV],
+    list: [KV],
+    more: int,
+    foot: [Seg],
+    dot: string,
+    act-label: string,
+    act-icon: string,
+    act-tip: string,
+    act-busy: bool,
+    co: bool,
+    co-wide: bool,
+    co-pend: bool,
+    ccd0: [Bar],
+    ccd1: [Bar],
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    lifted: bool,
+}
+
+// A free cell while a card is moved: `origin` is the one it left, `fresh` a cell of the new row.
+export struct Slot { x: length, y: length, w: length, h: length, origin: bool, fresh: bool }
+
+export struct NavRow {
+    key: string,
+    label: string,
+    icon: string,
+    depth: int,
+    on: bool,
+    inpath: bool,
+    pending: int,
+    twist: bool,
+    open: bool,
+    head: bool,
+}
+
+// One setting. ctl: "seg" | "select" | "num" | "text" | "textro" | "unread" | "other".
+export struct SettingData {
+    id: string,
+    pre: string,
+    hit: string,
+    post: string,
+    path: string,
+    help: string,
+    help-open: bool,
+    locked: bool,
+    lock-tip: string,
+    changed: bool,
+    changed-tip: string,
+    ctl: string,
+    options: [string],
+    selected: int,
+    value: string,
+    unit: string,
+    hint: string,
+    hint-kind: string,
+    hint-tip: string,
+    pending: bool,
+    greyed: bool,
+    disabled: bool,
+    undo: bool,
+    reset: bool,
+    reset-tip: string,
+}
+
+// A core of AMD Overclocking's per-core Curve Optimizer.
+export struct CoreData { k: int, value: string, ref: string, err: string, pending: bool }
+
+export struct SubForm { key: string, title: string, count: string, pend: string }
+export struct Crumb { key: string, title: string }
+export struct Change { id: string, name: string, path: string, from: string, to: string }
+export struct ProfileRow { path: string, name: string, current: bool, sub: string, can-start: bool }
+export struct DiffRow { name: string, path: string, from: string, to: string, locked: bool }
+export struct SnapRow { name: string, when: string, ago: string, sub: string, open: bool, diff: [DiffRow] }
+export struct ChipData { t: string, kind: string, tip: string }
+export struct ReleaseRow {
+    version: string,
+    date: string,
+    chips: [ChipData],
+    size: string,
+    desc: string,
+    desc-open: bool,
+    busy: bool,
+    pct: string,
+    frac: float,
+    can: bool,
+    btn: string,
+}
+export struct FileRow { name: string, short: string, size: string }
+export struct CheckRow { t: string, ok: bool }
+export struct TwoCol { a: string, b: string }
+
+// The page "BIOS update".
+export struct FwData {
+    installed: string,
+    board: string,
+    drive: string,
+    has-drive: bool,
+    kv: [TwoCol],
+    // "checking" | "error" | "files" | "none"
+    state: string,
+    state-text: string,
+    files: [FileRow],
+    put-path: string,
+    checked: bool,
+    checked-ok: bool,
+    checked-title: string,
+    checks: [CheckRow],
+    sha: string,
+    notes: [string],
+    can-put: bool,
+    list-error: string,
+    loading: bool,
+    releases: [ReleaseRow],
+    more-label: string,
+}
+
+// A dialog: kind picks the layout, the rest is its text.
+export struct DialogData {
+    kind: string,
+    title: string,
+    text: string,
+    a: string,
+    b: string,
+    list: [TwoCol],
+    more: string,
+    flag: bool,
+    ok: bool,
+    lines: [string],
+}
+
+export struct DriveOpt { letter: string, label: string }

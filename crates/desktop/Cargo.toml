@@ -1,0 +1,40 @@
+[package]
+name = "biostuner-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# The desktop app with a Slint UI: drawn by the program itself, without a web view.
+[[bin]]
+name = "BiosTuner-Slint"
+path = "src/main.rs"
+
+[[bin]]
+name = "biostuner-shots"
+path = "src/shots.rs"
+required-features = ["mock"]
+
+[features]
+# The stand-in backend of the tests and screenshots (src/mock.rs).
+mock = []
+
+[dependencies]
+biostuner-core = { path = "../core" }
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "accessibility", "backend-winit", "renderer-femtovg", "renderer-software", "software-renderer-path", "software-renderer-systemfonts", "unstable-winit-030"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+png = "0.17"
+
+[target.'cfg(windows)'.dependencies]
+rfd = { version = "0.15", default-features = false }
+arboard = { version = "3", default-features = false }
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Time", "Win32_Graphics_Dwm"] }
+raw-window-handle = "0.6"
+
+[build-dependencies]
+slint-build = "=1.19.1"
+embed-resource = "3"
+
+[dev-dependencies]
+i-slint-backend-testing = "=1.19.1"
