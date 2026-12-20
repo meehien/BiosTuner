@@ -1,5 +1,10 @@
 # BiosTuner features
 
+## 0.8.2 (#17)
+- Card close button in the title row (its own slot at the right edge, after Open, shown on hover); the Curve
+  Optimizer footer in full when the card is two cells wide; while a card is moved one outline covers every cell it
+  would take (two for the Curve Optimizer) and every cell it left is hatched.
+
 ## 0.8.1 (#16)
 - Overview cards about 25 % smaller in both directions (237x189 px against 320x247 px with the changes panel
   hidden): columns from 230 px, tighter spacing in the card variables. The Curve Optimizer card takes two cells with

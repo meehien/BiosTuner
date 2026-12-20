@@ -209,11 +209,18 @@
     press = null; dragId = null; dropAt = null; ghost = null;
   }
   // Empty cells shown as slots while a card is dragged: every free cell of the rows in use and of one new row.
+  // Where the moved card would land: its cells (two for a wide card, kept inside the columns).
+  const target = $derived.by(() => {
+    if (!dragId || !dropAt) return null;
+    const w = wideCard(dragId) && gridCols > 1 ? 2 : 1;
+    return { r: dropAt.r, c: Math.max(0, Math.min(dropAt.c, gridCols - w)), w };
+  });
   const slots = $derived.by(() => {
     if (!dragId) return [];
     const occ = occupancy(Object.fromEntries(Object.entries(lay).filter(([id]) => id !== dragId)), gridCols, wideCard);
     const out = [];
-    for (let r = 0; r <= gridRows; r++) for (let c = 0; c < gridCols; c++) if (!occ[`${r},${c}`]) out.push({ r, c, origin: lay[dragId]?.[0] === r && lay[dragId]?.[1] === c, fresh: r === gridRows });
+    const [r0, c0] = lay[dragId] ?? [-1, -1], w = wideCard(dragId) && gridCols > 1 ? 2 : 1;
+    for (let r = 0; r <= gridRows; r++) for (let c = 0; c < gridCols; c++) if (!occ[`${r},${c}`]) out.push({ r, c, origin: r === r0 && c >= c0 && c < c0 + w, fresh: r === gridRows });
     return out;
   });
   // Card layout: every card is one grid row tall; the row height is the tallest natural height among the cards with
@@ -302,7 +309,9 @@
       if (!coUsed) return { id, icon: "sliders", title: "Curve Optimizer", src: "stored in the BIOS", open: goForm(coForm), label: "Active", big: "Disabled", foot: [["AMD Overclocking and Ai Tweaker: Disabled"]] };
       const vs = coUsed.vals.filter((v) => v !== undefined), per = Math.ceil(coUsed.vals.length / 2);
       const ccd = [coUsed.vals.slice(0, per).map((v, k) => [k, v]), coUsed.vals.slice(per).map((v, k) => [k + per, v])];
-      const other = coUsed.src === "AMD Overclocking" ? (coAi ? [[" · Ai Tweaker "], ["overridden", 1]] : []) : [[" · AMD OC "], ["Disabled", 1]];
+      const wide = gridCols > 1;
+      const other = coUsed.src === "AMD Overclocking" ? (coAi ? [[` · Ai Tweaker ${wide ? "Curve Optimizer " : ""}`], ["overridden", 1]] : [])
+        : [[wide ? " · AMD Overclocking Curve Optimizer: " : " · AMD OC: "], ["Disabled", 1]];
       return { id, icon: "sliders", title: "Curve Optimizer", src: "stored in the BIOS", open: goForm(coForm), label: "Active", big: coUsed.label, unit: coUsed.src,
         co: { ccd, max: coMax, pend: coPending, wide: gridCols > 1 },
         foot: [["mean "], [fmtSigned(Math.round(vs.reduce((a, v) => a + v, 0) / Math.max(1, vs.length))), 1], [" · range "], [`${fmtSigned(Math.min(...vs))}…${fmtSigned(Math.max(...vs))}`, 1], ...other] };
@@ -739,15 +748,16 @@
           <div class="grid" class:dragging={!!dragId} bind:this={gridEl} use:gridWatch style="--rowh:{rowH ? `${rowH}px` : 'auto'}; --cols:{gridCols}">
             {#each cards as id (id)}
               {#if (CARDS[id] || (id.startsWith("form:") && forms[id.slice(5)])) && lay[id]}
-                <div class="cell" class:lifted={dragId === id} class:swap={dragId && dragId !== id && dropAt && lay[id][0] === dropAt.r && lay[id][1] === dropAt.c} data-card={id} data-fixed={!VARIABLE(id)} role="listitem"
+                <div class="cell" class:lifted={dragId === id} data-card={id} data-fixed={!VARIABLE(id)} role="listitem"
                   style={dragId === id && ghost ? `position: fixed; left: ${ghost.x}px; top: ${ghost.y}px; width: ${ghost.w}px; height: ${ghost.h}px;` : `grid-row: ${lay[id][0] + 1}; grid-column: ${lay[id][1] + 1}${wideCard(id) && gridCols > 1 ? " / span 2" : ""};`}>
                   <Card c={cardOf(id)} onpress={(e) => cardDown(e, id)} onremove={() => saveCards(cards.filter((c) => c !== id))} />
                 </div>
               {/if}
             {/each}
             {#each slots as sl (`${sl.r},${sl.c}`)}
-              <div class="slot" class:hot={dropAt?.r === sl.r && dropAt?.c === sl.c} class:origin={sl.origin} class:fresh={sl.fresh} style="grid-row: {sl.r + 1}; grid-column: {sl.c + 1};">{sl.origin ? "" : sl.fresh ? "new row" : ""}</div>
+              <div class="slot" class:origin={sl.origin} class:fresh={sl.fresh} style="grid-row: {sl.r + 1}; grid-column: {sl.c + 1};">{sl.origin ? "" : sl.fresh ? "new row" : ""}</div>
             {/each}
+            {#if target}<div class="target" style="grid-row: {target.r + 1}; grid-column: {target.c + 1} / span {target.w};"></div>{/if}
           </div>
           <button class="addcard" onclick={() => (dialog = { kind: "addcard" })}><Icon name="plus" size={14} />Add a card</button>
         </div>
@@ -1095,11 +1105,11 @@
   .grid.dragging, .grid.dragging :global(*) { cursor: grabbing !important; }
   /* Slots: the free cells while a card is moved, the one under the pointer lit, the one it left outlined. */
   /* A card under the pointer: the moved card takes its cell and it takes the moved card's. */
-  .cell.swap::after { content: ""; position: absolute; inset: -1px; border: 2px solid var(--accent-2); border-radius: 9px; pointer-events: none; }
+  /* The cells the moved card would take (over a card there: the two swap). */
+  .target { z-index: 30; border: 2px solid var(--accent-2); border-radius: 9px; background: rgba(77, 170, 252, 0.08); pointer-events: none; }
   .slot { border: 1px dashed var(--line-2); border-radius: 8px; display: grid; place-items: center; color: var(--faint); font-size: 11px; }
   .slot.fresh { border-style: dotted; }
   .slot.origin { border-color: #555; background: repeating-linear-gradient(45deg, transparent 0 6px, rgba(255, 255, 255, 0.025) 6px 12px); }
-  .slot.hot { border: 2px solid var(--accent-2); background: rgba(77, 170, 252, 0.08); color: var(--accent-2); }
   /* The close button of the how-it-works strip (cards have the same one in Card.svelte). */
   .cclose { position: absolute; top: 0; right: 0; width: 14px; height: 11px; border-radius: 0 7px 0 4px; opacity: 0; transition: opacity 0.1s; z-index: 1; }
   .guide:hover .cclose, .cclose:focus-visible { opacity: 1; }
