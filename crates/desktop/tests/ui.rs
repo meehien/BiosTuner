@@ -263,3 +263,15 @@ fn start_from_a_cmo_with_changes_asks_first() {
     assert!(read_app(|a| a.pending_list()).is_empty());
     assert!(shown(&ui, "Load (now: oc200co.CMO)"));
 }
+
+#[test]
+fn search_lists_name_matches_first() {
+    let (ui, _) = open(1360.0, Mock::new());
+    with_app(|a| a.search("curve optimizer"));
+    settle();
+    use slint::Model;
+    let names: Vec<String> = ui.get_settings().iter().map(|s| format!("{}{}{}", s.pre, s.hit, s.post).to_lowercase()).collect();
+    let first_help_only = names.iter().position(|n| !n.contains("curve optimizer")).unwrap_or(names.len());
+    assert!(first_help_only > 0, "{names:?}");
+    assert!(names[first_help_only..].iter().all(|n| !n.contains("curve optimizer")), "a name match after a help match: {names:?}");
+}
