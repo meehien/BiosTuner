@@ -1,17 +1,10 @@
-# A new BIOS version: the settings catalogue and the profile template
+# A new BIOS version
 
-BiosTuner needs two things per BIOS version. The settings catalogue lists every setup question with its store,
-offset, size, options, range, default, page and show/hide rules. The profile template is the text of a .CMO saved by
-that version with every settings block zeroed. Both go into one catalogue file, which the app imports (Settings ›
-Settings catalogue › Import…) or which is built into the next release. These are the steps used for BIOS 1805 and
-1817; run on 1817's capsule on 2026-12-20, they rebuilt the committed catalog/1817 byte for byte.
+BiosTuner needs a settings catalogue for every BIOS version, i.e. the list of setup questions with their store, offset, size, options, range, default, menu page and the rules for when they are hidden or greyed out. These are the steps I used for BIOS 1805 and 1817 (on the capsule of 1817 they rebuilt the catalogue in this repository byte for byte). All commands run in the build container (`build/Containerfile`) from the root of the repository.
 
-All commands run in the build container (build/Containerfile; the repository at /src).
+## 1. The capsule
 
-## 1. ASUS's capsule
-
-In BiosTuner: BIOS update › Download and check. The .CAP lands in BiosTunerData\firmware\<version>\<version>.cap.
-`BiosTuner-cli firmware check <version>` does the same. Copy it where the container can read it.
+BIOS update > Download and check in the app saves the .CAP in the firmware folder of `BiosTunerData`, and `BiosTuner-cli firmware check <version>` does the same from the command line.
 
 ## 2. The tools
 
@@ -19,8 +12,7 @@ In BiosTuner: BIOS update › Download and check. The .CAP lands in BiosTunerDat
 sh tools/get-firmware-tools.sh
 ```
 
-It installs /opt/uefiextract (LongSoft UEFITool A68, UEFIExtract) and /opt/ifrextractor (LongSoft IFRExtractor-RS
-1.6.0) from their GitHub releases.
+installs UEFIExtract (UEFITool A68) and IFRExtractor-RS 1.6.0 from the GitHub releases of LongSoft into /opt.
 
 ## 3. The catalogue
 
@@ -28,49 +20,27 @@ It installs /opt/uefiextract (LongSoft UEFITool A68, UEFIExtract) and /opt/ifrex
 sh tools/make-catalog-from-capsule.sh <version>.cap <version>
 ```
 
-It unpacks the capsule and takes the four setup modules: ASUS setup 899407D7 (Main, Ai Tweaker, Advanced, Monitor,
-Boot, Tool), AMD Overclocking A2F41B2D, AMD CBS F21E82E7 and AMD PBS BBB77CB9. It dumps their forms with ifrextractor,
-reads the stores' field names from the firmware (tools/struct-fields-from-firmware.py) and writes
-catalog/<version>/catalog.json and struct-fields.tsv (tools/make-catalog.py). Run on an older capsule, it must
-rebuild the committed catalogue of that version byte for byte (`git status catalog/` stays empty); that checks the
-tools.
+The script unpacks the capsule and takes the four setup modules, which are the ASUS setup 899407D7 (Main, Ai Tweaker, Advanced, Monitor, Boot and Tool), AMD Overclocking A2F41B2D, AMD CBS F21E82E7 and AMD PBS BBB77CB9. It dumps their forms with IFRExtractor-RS, reads the field names of the stores from the firmware and writes the catalogue into the catalog folder of that version. Running it on the capsule of a version that is already here is a good check of the tools, as `git status catalog` has to stay empty afterwards.
 
 ## 4. Compare with the version before
 
 ```
-cargo run -q -p biostuner-cli -- catalogue compare 1805 catalog/<version>/catalog.json
+cargo run -q -p biostuner-cli -- catalogue compare 1805 <the new catalog.json>
 ```
 
-For the eleven stores a profile holds, it lists every store whose size changed and every setting whose place, size,
-kind, options, range or default changed, or that one version lacks. An empty list means a profile of one version sets
-the same fields, with the same meaning, under the other. 1805 -> 1817 gives 0 differences.
+This lists every store of a profile whose size changed, and every setting whose place, size, kind, options, range or default changed (or that only one of the versions has). An empty list means that a profile of one version sets the same fields with the same meaning under the other one, which is the case for 1805 and 1817.
 
 ## 5. The profile template
 
-BiosTuner writes a .CMO on ASUS's own profile text, which this repository does not hold. It takes that text from a
-.CMO the owner's BIOS saved (Tool › ASUS User Profile › Save to USB): the profile a change starts from, else any
-fitting .CMO on the chosen drive or in BiosTunerData\profiles. A template must have the block sizes of the stores in
-the catalogue; with 0 differences in step 4, a profile saved by the version before still fits.
+BiosTuner writes a .CMO on ASUS's own profile text, which is not in this repository. The text comes from a .CMO your BIOS saved (Tool > ASUS User Profile > Save to USB), for example the profile you started from or any other fitting .CMO on the drive, and a profile saved by the version before still fits if step 4 found no difference. `cmo template` turns such a file into a template (every value zeroed) in case you want one in a catalogue file of your own:
 
 ```
 cargo run -q -p biostuner-cli -- cmo template <saved>.CMO <template>.cmo
+cargo run -q -p biostuner-cli -- catalogue make <the new catalog.json> <template>.cmo
 ```
 
-makes a template (every settings block zeroed, compressed the way ASUS does it and read back) for a private catalogue
-file (step 6).
+Keep that catalogue file for yourself since it holds ASUS's text. `catalogue export <version>` writes a built-in catalogue without a template, and both kinds can be imported in the app (Settings) or with `BiosTuner-cli catalogue import <file>`, in which case BiosTuner uses the imported catalogue for the installed BIOS from the next start.
 
-## 6. The catalogue file
+## 6. Build it in
 
-```
-cargo run -q -p biostuner-cli -- catalogue make catalog/<version>/catalog.json <a .CMO or template of this layout>
-```
-
-It checks that the template's blocks have the sizes of the catalogue's stores and writes
-rog-strix-x870-i-gaming-wifi-bios-<version>-settings-catalogue.json, a private file because it holds ASUS's profile
-text. `catalogue export <version>` writes a built-in catalogue (without a template). Import it in the app or with `BiosTuner-cli catalogue import <file>`. From the next start
-an imported catalogue for the installed BIOS is used instead of the built-in one.
-
-## 7. Build it in
-
-Add the version to `BUILTIN` in crates/core/src/catalog.rs, run the core tests (BIOSTUNER_TEST_CMO naming a profile
-saved by that BIOS) and `node build/ui-shots.js`, build and release.
+Add the version to `BUILTIN` in the catalogue module of the core crate, then run the core tests (with `BIOSTUNER_TEST_CMO` set to a profile saved by that BIOS) and the UI checks before building.

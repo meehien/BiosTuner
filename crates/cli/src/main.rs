@@ -24,7 +24,7 @@ const HELP: &str = "BiosTuner-cli: the BIOS settings of this PC from Windows (ru
   BiosTuner-cli values                       every setting's value as JSON
   BiosTuner-cli drives                       the drives a profile or a BIOS file can go to
   BiosTuner-cli catalogue list               the settings catalogues (built in and imported) and the one in use
-  BiosTuner-cli catalogue export VER [OUT]   a catalogue file (catalogue + profile template) to import elsewhere
+  BiosTuner-cli catalogue export VER [OUT]   a built-in catalogue as a file to import elsewhere
   BiosTuner-cli catalogue make CATALOG.json PROFILE.CMO [OUT]
                                              a catalogue file from make-catalog's output and a .CMO saved by that BIOS
   BiosTuner-cli catalogue import FILE        use a catalogue file (copied into BiosTunerData/catalogues)
@@ -39,7 +39,7 @@ const HELP: &str = "BiosTuner-cli: the BIOS settings of this PC from Windows (ru
   BiosTuner-cli firmware put VERSION DRIVE   download, check and copy a version's .CAP to DRIVE (e.g. F:) for EZ Flash
   BiosTuner-cli firmware status              the firmware's report of the last capsule, BitLocker
 
-  --nvram DIR   read and write .bin files in DIR instead of the firmware (as dump-bios-vars.ps1 makes them)
+  --nvram DIR   read and write the stores as .bin files in DIR (one per store, named after it) instead of the firmware
   --bios VER    the installed BIOS version, with --nvram (default: the catalogue's)";
 
 fn main() {
