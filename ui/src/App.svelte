@@ -7,6 +7,8 @@
   import Setting from "./Setting.svelte";
   import CoreGrid from "./CoreGrid.svelte";
   import Firmware from "./Firmware.svelte";
+  import Card from "./Card.svelte";
+  import { normalise, fromReadingOrder, move, occupancy, rowsOf as layoutRows } from "./layout.js";
   import Copy from "./Copy.svelte";
   import { open as openFile } from "@tauri-apps/plugin-dialog";
   import { visibility, labelOf, promptOf, fmtNum, fmtTime, fmtAgo } from "./lib.js";
@@ -38,10 +40,9 @@
   let drivesList = $state(null);
   let changesHidden = $state(false);
   let searchEl = $state(null);
-  let cards = $state([]);              // the overview's cards in their order (see CARDS; "form:<id>" = a pinned page)
   let guideHidden = $state(false);
   let dragId = $state(null);
-  let dropAt = $state(null);           // {id, after}: where a dragged card would land
+  let dropAt = $state(null);           // {r, c}: the cell a dragged card would land in
   let catalogsList = $state(null);
   let profilesReading = $state(false);
   let ready = $state(false);           // the first snapshots and profiles are read
@@ -141,87 +142,116 @@
     "setup/0x2719": "ASUS's tools: EZ Flash, user profiles and SPD information.",
   };
 
-  // ---- overview cards: built-in ones and pinned pages, in the user's order, kept in settings.json
-  const CARDS = { bios: "BIOS", cpu: "CPU now", pbo: "PBO", co: "Curve Optimizer", memory: "Memory", snapshots: "Snapshots", profiles: "Profiles" };
-  const WIDE = new Set(["co"]);
+  // ---- overview cards: built-in ones and pinned pages, each in a cell the user chose (layout.js), kept in
+  // settings.json as { cards: [ids], layouts: { "<columns>": { id: [row, col] } } }, one layout per column count.
+  const CARDS = { bios: "BIOS", cpu: "CPU", pbo: "PBO", co: "Curve Optimizer", memory: "Memory", snapshots: "Snapshots", profiles: "Profiles" };
   const DEFAULT_CARDS = Object.keys(CARDS);
+  const wideCard = () => false;        // every card takes one cell (layout.js supports two-cell cards)
+  let overview = $state({ cards: DEFAULT_CARDS, layouts: {} });
+  const cards = $derived(overview.cards);
   const hiddenCards = $derived(DEFAULT_CARDS.filter((c) => !cards.includes(c)));
-  function saveCards(c) {
-    cards = c;
-    invoke("set_overview", { cards: c }).catch(() => {});
+  function saveOverview(o) {
+    overview = o;
+    invoke("set_overview", { cards: $state.snapshot(o) }).catch(() => {});
+  }
+  // Cards added or removed: every layout keeps its other cards where they are.
+  function saveCards(list) {
+    const layouts = {};
+    for (const [n, l] of Object.entries(overview.layouts ?? {})) layouts[n] = Object.fromEntries(Object.entries(l).filter(([id]) => list.includes(id)));
+    saveOverview({ cards: list, layouts });
   }
   const pinned = (fid) => cards.includes(`form:${fid}`);
   function togglePin(fid) {
     saveCards(pinned(fid) ? cards.filter((c) => c !== `form:${fid}`) : [...cards, `form:${fid}`]);
   }
-  // Cards move with the pointer (pointer events: WebView2 under Tauri does not deliver HTML drag and drop).
-  let press = null;                    // {id, x, y} while the button is down on a card's title
+  // The layout for the current column count: the stored one made valid, else the reading order of another one.
+  const lay = $derived.by(() => {
+    const own = overview.layouts?.[gridCols];
+    if (own) return normalise(own, cards, gridCols, wideCard);
+    const other = Object.values(overview.layouts ?? {})[0];
+    return other ? fromReadingOrder(other, cards, gridCols, wideCard) : normalise({}, cards, gridCols, wideCard);
+  });
+  const gridRows = $derived(layoutRows(lay));
+  // Dragging (pointer events: WebView2 under Tauri does not deliver HTML drag and drop). The card follows the
+  // pointer, held where it was grabbed; the cell under the pointer is the target; release moves it there.
+  let press = null;                    // {id, x, y, dx, dy, w, h} while the button is down on a grip or title
+  let ghost = $state(null);            // {x, y, w, h}: where the lifted card is drawn
   function cardDown(e, id) {
     if (e.button !== 0 || e.target.closest("button, a, input")) return;
-    press = { id, x: e.clientX, y: e.clientY };
+    const r = e.currentTarget.closest(".cell").getBoundingClientRect();
+    press = { id, x: e.clientX, y: e.clientY, dx: e.clientX - r.left, dy: e.clientY - r.top, w: r.width, h: r.height };
     e.currentTarget.setPointerCapture(e.pointerId);
+    e.currentTarget.addEventListener("pointermove", cardMove);
+    e.currentTarget.addEventListener("pointerup", cardUp, { once: true });
+    e.currentTarget.addEventListener("pointercancel", cardUp, { once: true });
+  }
+  function cellAt(x, y) {
+    const g = gridEl?.getBoundingClientRect();
+    if (!g || !rowH) return null;
+    const colW = (g.width - 12 * (gridCols - 1)) / gridCols;
+    const c = Math.floor((x - g.left + 6) / (colW + 12)), r = Math.floor((y - g.top + 6) / (rowH + 12));
+    if (c < 0 || c >= gridCols || r < 0 || r > gridRows) return null;
+    return { r, c };
   }
   function cardMove(e) {
     if (!press) return;
     if (!dragId && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 5) return;
     dragId = press.id;
-    const cell = document.elementsFromPoint(e.clientX, e.clientY).map((el) => el.closest?.(".cell[data-card]")).find((c) => c && c.dataset.card !== dragId);
-    if (!cell) { dropAt = null; return; }
-    const r = cell.getBoundingClientRect();
-    dropAt = { id: cell.dataset.card, after: e.clientX > r.left + r.width / 2 };
+    ghost = { x: e.clientX - press.dx, y: e.clientY - press.dy, w: press.w, h: press.h };
+    dropAt = cellAt(e.clientX, e.clientY);
   }
-  function cardUp() {
-    if (dragId && dropAt) dropCard(dropAt.id, dropAt.after);
-    press = null; dragId = null; dropAt = null;
+  function cardUp(e) {
+    e.currentTarget.removeEventListener("pointermove", cardMove);
+    if (dragId && dropAt) {
+      const l = move(lay, dragId, dropAt.r, dropAt.c, gridCols, wideCard);
+      saveOverview({ cards: overview.cards, layouts: { ...overview.layouts, [gridCols]: l } });
+    }
+    press = null; dragId = null; dropAt = null; ghost = null;
   }
-  function dropCard(target, after) {
-    if (!dragId || dragId === target) return;
-    const c = cards.filter((x) => x !== dragId);
-    const k = c.indexOf(target);
-    c.splice(after ? k + 1 : k, 0, dragId);
-    saveCards(c);
-  }
-  // Card layout (columns: as many as fit at 300 px or more; one rule set, recomputed only when the cards, the data behind their line count, the grid's width or
-  // the fonts change; live CPU values never change it):
-  //  1. Every card is one grid row tall: the row height is the tallest natural height among the cards with a fixed
-  //     number of lines (all but Profiles and pinned pages), so those cards always fit and titles line up.
-  //  2. Inside a card the lines spread over the free height (key/value rows evenly, Curve Optimizer bars grow).
-  //  3. Profiles and pinned pages show as many whole lines as the row height leaves room for, then "+N more".
-  //  4. Placement: each card in the user's order takes the first free slot in reading order (CSS grid dense
-  //     packing), so a gap left by a two-column card is filled by the next card that fits.
+  // Empty cells shown as slots while a card is dragged: every free cell of the rows in use and of one new row.
+  const slots = $derived.by(() => {
+    if (!dragId) return [];
+    const occ = occupancy(Object.fromEntries(Object.entries(lay).filter(([id]) => id !== dragId)), gridCols, wideCard);
+    const out = [];
+    for (let r = 0; r <= gridRows; r++) for (let c = 0; c < gridCols; c++) if (!occ[`${r},${c}`]) out.push({ r, c, origin: lay[dragId]?.[0] === r && lay[dragId]?.[1] === c, fresh: r === gridRows });
+    return out;
+  });
+  // Card layout: every card is one grid row tall; the row height is the tallest natural height among the cards with
+  // a fixed number of lines (all but Profiles and pinned pages), so titles line up and those cards always fit. Lists
+  // (Profiles, pinned pages) show the whole rows that fit. Columns: as many as fit at 300 px or more. Recomputed
+  // when the cards, their line counts, the grid's width or the fonts change; live CPU values never change it.
   let gridEl = $state(null);
   let rowH = $state(0);
-  let fitN = $state({});              // card id -> lines that fit (Profiles, pinned pages)
+  let fitN = $state({});              // card id -> list rows that fit (Profiles, pinned pages)
   const VARIABLE = (id) => id === "profiles" || id.startsWith("form:");
   function layoutCards() {
     if (!gridEl) return;
     gridEl.classList.add("measuring");
-    const hs = [...gridEl.querySelectorAll(".cell[data-fixed='true'] > .card")].map((c) => c.getBoundingClientRect().height);
+    const hs = [...gridEl.querySelectorAll(".cell[data-fixed='true'] .card")].map((c) => c.getBoundingClientRect().height);
     gridEl.classList.remove("measuring");
-    const h = Math.ceil(Math.max(0, ...hs)) || 320;
+    const h = Math.ceil(Math.max(0, ...hs)) || 300;
     if (h !== rowH) rowH = h;
     tick().then(fitLines);
   }
-  // Rule 3: lines that fit in each variable card's fill area, from the height of one line.
   function fitLines() {
     if (!gridEl) return;
     const n = { ...fitN };
     let changed = false;
     for (const f of gridEl.querySelectorAll("[data-fill]")) {
       const line = f.querySelector(".fline");
-      const pitch = line ? line.getBoundingClientRect().height + 4 : 24;
-      const k = Math.max(1, Math.floor((f.clientHeight + 4) / pitch));
+      const pitch = line ? line.getBoundingClientRect().height + 3 : 19;
+      const k = Math.max(1, Math.floor((f.clientHeight + 3) / pitch));
       if (n[f.dataset.fill] !== k) { n[f.dataset.fill] = k; changed = true; }
     }
     if (changed) fitN = n;
   }
-  // Up to `n` lines; when more exist, one line less and a "+N more".
+  // Up to `n` rows; when more exist, one row less and a "+N more".
   const fitList = (id, list) => {
     const n = fitN[id] ?? 4;
     return list.length <= n ? { shown: list, more: 0 } : { shown: list.slice(0, Math.max(0, n - 1)), more: list.length - Math.max(0, n - 1) };
   };
   let gridW = 0;
-  let gridCols = $state(3);            // columns that fit at 300 px or more; a two-column card spans 2 only when there are 2
+  let gridCols = $state(3);
   const colsFor = (w) => Math.max(1, Math.floor((w + 12) / (300 + 12)));
   function gridWatch(node) {
     const ro = new ResizeObserver(([e]) => {
@@ -237,6 +267,77 @@
     cards.join(); profiles; snaps; ready; showHidden;
     tick().then(layoutCards);
   });
+  // ---- the data of each overview card (drawn by Card.svelte)
+  function cardOf(id) {
+    const fid = id.startsWith("form:") ? id.slice(5) : null;
+    const goForm = (f) => () => go({ kind: "form", form: f });
+    if (id === "bios") {
+      const newer = asusNewest && Number(asusNewest.version) > Number(info?.system?.bios);
+      return { id, icon: "chip", title: "BIOS", label: "Installed", big: info?.system?.bios ?? "–", unit: biosDate(info?.system?.bios_date),
+        rows: [{ k: "Values from", v: seed?.label ?? "–", tip: seed?.path ?? "" }, { k: "Profiles go to", v: info?.drive ? `${info.drive}\\` : "no drive set" },
+          { k: "Catalogue", v: `${info?.catalogue_bios ?? "–"} · ${info?.catalogue_source === "built in" ? "built in" : "imported"}` }],
+        foot: asusNewest === undefined ? [["ASUS list: reading"]] : asusNewest === null ? [["ASUS list not readable"]]
+          : newer ? [["Newer: "], [asusNewest.version, 1], [asusNewest.release ? "" : " beta"]] : [["Newest on ASUS: "], [asusNewest.version, 1]],
+        act: newer ? { label: "Update", go: () => go({ kind: "firmware" }) } : null };
+    }
+    if (id === "cpu") return { id, icon: "monitor", title: "CPU", src: "Windows", srcTip: "Windows performance counters: RAPL energy, actual frequency. 1 s interval.",
+      label: "CPU power", big: `${liveOk ? live.package_w?.toFixed(1) : "–"} W`, unit: "package",
+      rows: [{ k: "Cores", v: liveOk ? `${coresW?.toFixed(1)} W` : "–" }, { k: "Fastest", v: liveOk && busiest ? `${(busiest.mhz / 1000).toFixed(2)} GHz · core ${busiest.core}` : "–" },
+        { k: "Load", v: liveOk ? `${live.utility_pct?.toFixed(1)} %` : "–" },
+        { k: "Performance limit", tip: "% Performance Limit. Below 100: clocks held by a power, thermal or current limit.", v: !liveOk || live.perf_limit_pct == null ? "–" : live.perf_limit_pct >= 100 ? "none" : `${live.perf_limit_pct.toFixed(0)} %` }],
+      foot: [["Peak "], [peak ? `${peak.w.toFixed(1)} W` : "–", 1], [" · "], [peak?.mhz ? `${(peak.mhz / 1000).toFixed(2)} GHz` : "–", 1]],
+      act: { label: "Reset", go: () => (peak = null) } };
+    if (id === "pbo") {
+      const pbo = fact("Precision Boost Overdrive"), lim = [fact("PPT Limit [mW]"), fact("TDC Limit [mA]"), fact("EDC Limit [mA]")];
+      const sc = fact("Precision Boost Overdrive Scalar"), th = fact("Platform Thermal Throttle Limit"), thc = getv(aod("Platform Thermal Throttle Ctrl")?.id);
+      const rows = lim.every((f) => f.text === lim[0].text) ? [{ k: "PPT · TDC · EDC", v: lim[0].text, pend: lim.some((f) => f.pend) }]
+        : ["PPT", "TDC", "EDC"].map((k, i) => ({ k, v: lim[i].text, pend: lim[i].pend }));
+      rows.push({ k: "Scalar", v: sc.text, pend: sc.pend }, { k: "Thermal limit", v: thc === 0 ? "Auto" : `${th.text}${thc === 1 ? " °C" : ""}`, pend: th.pend },
+        { k: "Boost override", v: `${fmtSigned(boostOverride)} MHz` });
+      return { id, icon: "bolt", title: "PBO", open: goForm("aod/0x104"), label: "Precision Boost Overdrive", big: pbo.text, pend: pbo.pend, rows,
+        foot: ratedBoost ? [["Max boost "], [`${((ratedBoost + boostOverride) / 1000).toFixed(2)} GHz`, 1], [` · rated ${(ratedBoost / 1000).toFixed(2)}`]] : [["Boost override "], [`${fmtSigned(boostOverride)} MHz`, 1]] };
+    }
+    if (id === "co") {
+      const coForm = field("AodSetupRpl", "AodCurveOptimizer")?.form ?? "aod/0x104";
+      if (!coUsed) return { id, icon: "sliders", title: "Curve Optimizer", src: "stored in the BIOS", open: goForm(coForm), label: "Active", big: "Disabled", foot: [["AMD Overclocking and Ai Tweaker: Disabled"]] };
+      const vs = coUsed.vals.filter((v) => v !== undefined), per = Math.ceil(coUsed.vals.length / 2);
+      const ccd = [coUsed.vals.slice(0, per).map((v, k) => [k, v]), coUsed.vals.slice(per).map((v, k) => [k + per, v])];
+      const other = coUsed.src === "AMD Overclocking" ? (coAi ? [[" · Ai Tweaker "], ["overridden", 1]] : []) : [[" · AMD OC "], ["Disabled", 1]];
+      return { id, icon: "sliders", title: "Curve Optimizer", src: "stored in the BIOS", open: goForm(coForm), label: "Active", big: coUsed.label, unit: coUsed.src,
+        co: { ccd, max: coMax, pend: coPending },
+        foot: [["mean "], [fmtSigned(Math.round(vs.reduce((a, v) => a + v, 0) / Math.max(1, vs.length))), 1], [" · range "], [`${fmtSigned(Math.min(...vs))}…${fmtSigned(Math.max(...vs))}`, 1], ...other] };
+    }
+    if (id === "memory") {
+      const sp = fact("Memory Target Speed"), vdd = [fact("DIMM VDD Adjust"), fact("DIMM VDDQ Adjust")], tuner = field("VARSTORE_OCMR_SETTINGS_NAME", "AiOcTuner");
+      return { id, icon: "memory", title: "Memory", open: goForm("aod/0x103"), label: "Memory speed", big: sp.text.replace(/ MTs$/, ""), unit: mtUnit(sp.text), pend: sp.pend,
+        rows: [...[["Infinity Fabric Frequency and Dividers", "FCLK"], ["UCLK DIV1 MODE", "UCLK"]].map(([p, k]) => { const f = fact(p); return { k, v: f.text, pend: f.pend }; }),
+          { k: "VDD · VDDQ", v: `${mv(vdd[0].text)} · ${mv(vdd[1].text)} V`, pend: vdd[0].pend || vdd[1].pend },
+          { k: "Timings", v: ["Tcl", "Trcd Rd", "Trp", "Tras"].map((p) => fact(p).text).join("-"), mono: true }],
+        foot: [[tuner ? labelOf(tuner, getv(tuner.id)) : "–", 1], [" · Ai Tweaker"]] };
+    }
+    if (id === "snapshots") return { id, icon: "history", title: "Snapshots", open: () => go({ kind: "snapshots" }), label: "Last snapshot",
+      big: lastSnap ? fmtAgo(lastSnap.time) : "None", cap: lastSnap ? cap1(lastSnap.reason) : "",
+      rows: lastSnap ? [{ k: "Taken", v: fmtTime(lastSnap.time) }, { k: "Kept", v: String(snaps.length) }] : null,
+      foot: lastDiff ? [[String(lastDiff.n), 1], [" differ from now"]] : [["No snapshot to compare."]],
+      act: lastDiff ? { label: "Compare", go: () => { go({ kind: "snapshots" }); compareSnap(lastDiff.name); } } : { label: "Take a snapshot", go: takeSnap } };
+    if (id === "profiles") {
+      const act = seed?.kind === "cmo" ? profiles?.find((p) => p.path === seed.path) : null, head = act ?? profiles?.[0], match = profiles?.find((p) => p.differs_from_bios === 0);
+      const fl = head ? fitList(id, profiles.filter((p) => p !== head)) : null;
+      return { id, icon: "bookmark", title: "Profiles", open: () => go({ kind: "profiles" }),
+        label: head ? (act ? "Active" : "Newest") : "Profiles", big: head ? `${head.name}.CMO` : "None",
+        cap: head ? `${head.place === "drive" ? info?.drive : "BiosTunerData"} · ${fmtTime(head.modified)}` : `No .CMO files on ${info?.drive ?? "the drive"}.`,
+        list: fl ? { items: fl.shown.map((p) => ({ k: p.name, v: `${p.place === "drive" ? info?.drive : "saved"} · ${fmtDay(p.modified)}`, tip: `Start from ${p.name}.CMO`, go: () => startFrom("seed_cmo", { path: p.path }) })),
+          more: fl.more ? { n: fl.more, go: () => go({ kind: "profiles" }) } : null } : null,
+        dot: match ? "ok" : "warn", foot: match ? [["BIOS = "], [`${match.name}.CMO`, 1]] : [["BIOS matches no profile"]],
+        act: { icon: "restart", tip: `Read ${info?.drive ?? "the drive"} again`, busy: profilesReading, go: rereadProfiles } };
+    }
+    const rows = pinnedRows(fid), fl = fitList(id, rows);
+    return { id, icon: "pinned", title: forms[fid].title, open: goForm(fid), label: "Not default", big: String(notDefault(fid)), unit: `of ${countShown(fid)}`,
+      list: { items: fl.shown.map((it) => ({ k: promptOf(it), v: it.kind === "string" ? values.texts[it.id] : labelOf(it, getv(it.id)), tip: promptOf(it), go: goForm(fid) })),
+        more: fl.more ? { n: fl.more, go: goForm(fid) } : null },
+      foot: [[String(notDefault(fid)), 1], [" not default · "], [String(pendingUnder(fid)), 1], [" changing"]] };
+  }
+
   // A pinned page: its settings with changes first, then those not at their default, then the rest.
   function pinnedRows(fid) {
     const rank = (i) => (i.id in pending ? 0 : i.default != null && getv(i.id) !== undefined && getv(i.id) !== i.default ? 1 : 2);
@@ -267,7 +368,8 @@
       const [i, c] = await Promise.all([invoke("info"), invoke("catalog")]);
       info = i;
       changesHidden = !!i.changes_hidden;
-      cards = i.overview ?? DEFAULT_CARDS;
+      // Stored overview: { cards, layouts }; an older list of card ids becomes the cards in reading order.
+      overview = Array.isArray(i.overview) ? { cards: i.overview, layouts: {} } : i.overview?.cards ? { cards: i.overview.cards, layouts: i.overview.layouts ?? {} } : { cards: DEFAULT_CARDS, layouts: {} };
       guideHidden = !!i.guide_hidden;
       cat = JSON.parse(c);
       applySeed(await invoke("values"));
@@ -634,148 +736,17 @@
               <button class="iconbtn cclose gclose" title="Hide (Settings brings it back)" aria-label="Hide the guide" onclick={() => setGuide(true)}><Icon name="x" size={12} /></button>
             </section>
           {/if}
-          <div class="grid" bind:this={gridEl} use:gridWatch style="--rowh:{rowH ? `${rowH}px` : 'auto'}; --cols:{gridCols}">
+          <div class="grid" class:dragging={!!dragId} bind:this={gridEl} use:gridWatch style="--rowh:{rowH ? `${rowH}px` : 'auto'}; --cols:{gridCols}">
             {#each cards as id (id)}
-              {@const fid = id.startsWith("form:") ? id.slice(5) : null}
-              {#if CARDS[id] || (fid && forms[fid])}
-              <div class="cell" class:span2={WIDE.has(id) && gridCols > 1} class:dragging={dragId === id} class:dropbefore={dropAt?.id === id && !dropAt.after} class:dropafter={dropAt?.id === id && dropAt.after} data-fixed={!VARIABLE(id)}
-                role="listitem" data-card={id}>
-              <section class="card copyhost">
-                <span class="grip"><Icon name="grip" size={12} /></span>
-                <!-- Title row: icon, title, Open on the right edge. Body and footer start under the title text. -->
-                <h3 title="Drag to move" onpointerdown={(e) => cardDown(e, id)} onpointermove={cardMove} onpointerup={cardUp} onpointercancel={cardUp}>
-                  {#if id === "bios"}<Icon name="chip" size={14} />BIOS
-                  {:else if id === "cpu"}<Icon name="monitor" size={14} />CPU <span class="src" title="Windows performance counters: RAPL energy, actual frequency. 1 s interval.">Windows</span>
-                  {:else if id === "pbo"}<Icon name="bolt" size={14} />PBO
-                  {:else if id === "co"}<Icon name="sliders" size={14} />Curve Optimizer <span class="src">stored in the BIOS</span>
-                  {:else if id === "memory"}<Icon name="memory" size={14} />Memory
-                  {:else if id === "snapshots"}<Icon name="history" size={14} />Snapshots
-                  {:else if id === "profiles"}<Icon name="bookmark" size={14} />Profiles
-                  {:else}<Icon name="pinned" size={14} /><span class="ctitle" title={forms[fid].title}>{forms[fid].title}</span>{/if}
-                  <span class="hgap"></span>
-                  {#if id === "pbo"}<button class="link" onclick={() => go({ kind: "form", form: "aod/0x104" })}>Open</button>
-                  {:else if id === "co"}<button class="link" onclick={() => go({ kind: "form", form: field("AodSetupRpl", "AodCurveOptimizer")?.form ?? "aod/0x104" })}>Open</button>
-                  {:else if id === "memory"}<button class="link" onclick={() => go({ kind: "form", form: "aod/0x103" })}>Open</button>
-                  {:else if id === "snapshots"}<button class="link" onclick={() => go({ kind: "snapshots" })}>Open</button>
-                  {:else if id === "profiles"}<button class="link" onclick={() => go({ kind: "profiles" })}>Open</button>
-                  {:else if fid}<button class="link" onclick={() => go({ kind: "form", form: fid })}>Open</button>{/if}
-                </h3>
-                <button class="iconbtn cclose cremove" title="Remove from the overview" aria-label="Remove {CARDS[id] ?? forms[fid]?.title} from the overview" onclick={() => saveCards(cards.filter((c) => c !== id))}><Icon name="x" size={12} /></button>
-
-                <div class="cbody">
-                {#if id === "bios"}
-                  <div class="hl"><div class="lbl">Installed</div><div class="big">{info?.system?.bios ?? "–"} <small>{biosDate(info?.system?.bios_date)}</small></div></div>
-                  <div class="kv">
-                    <span>Values from</span><span title={seed?.path ?? ""}>{seed?.label ?? "–"}</span>
-                    <span>Profiles go to</span><span class:badc={!info?.drive}>{info?.drive ? `${info.drive}\\` : "no drive set"}</span>
-                    <span>Catalogue</span><span title={info?.catalogue_source}>{info?.catalogue_bios ?? "–"} · {info?.catalogue_source === "built in" ? "built in" : "imported"}</span>
-                  </div>
-                {:else if id === "cpu"}
-                  <div class="hl"><div class="lbl">CPU power</div><div class="big">{liveOk ? live.package_w?.toFixed(1) : "–"} W <small>package</small></div></div>
-                  <div class="kv">
-                    <span>Cores</span><span>{liveOk ? `${coresW?.toFixed(1)} W` : "–"}</span>
-                    <span>Fastest</span><span>{liveOk && busiest ? `${(busiest.mhz / 1000).toFixed(2)} GHz · core ${busiest.core}` : "–"}</span>
-                    <span>Load</span><span>{liveOk ? `${live.utility_pct?.toFixed(1)} %` : "–"}</span>
-                    <span title="% Performance Limit. Below 100: clocks held by a power, thermal or current limit.">Performance limit</span><span>{!liveOk || live.perf_limit_pct == null ? "–" : live.perf_limit_pct >= 100 ? "none" : `${live.perf_limit_pct.toFixed(0)} %`}</span>
-                  </div>
-                {:else if id === "pbo"}
-                  {@const pbo = fact("Precision Boost Overdrive")}
-                  {@const lim = [fact("PPT Limit [mW]"), fact("TDC Limit [mA]"), fact("EDC Limit [mA]")]}
-                  <div class="hl"><div class="lbl">Precision Boost Overdrive</div><div class="big" class:pend={pbo.pend}>{pbo.text}</div></div>
-                  <div class="kv">
-                    {#if lim.every((f) => f.text === lim[0].text)}<span>PPT · TDC · EDC</span><span class:pend={lim.some((f) => f.pend)}>{lim[0].text}</span>
-                    {:else}{#each [["PPT", 0], ["TDC", 1], ["EDC", 2]] as [l, k]}<span>{l}</span><span class:pend={lim[k].pend}>{lim[k].text}</span>{/each}{/if}
-                    {#each [["Precision Boost Overdrive Scalar", "Scalar"], ["Platform Thermal Throttle Limit", "Thermal limit"]] as [p, l]}
-                      {@const f = fact(p)}
-                      <span>{l}</span><span class:pend={f.pend}>{l === "Thermal limit" && getv(aod("Platform Thermal Throttle Ctrl")?.id) === 0 ? "Auto" : f.text}{l === "Thermal limit" && getv(aod("Platform Thermal Throttle Ctrl")?.id) === 1 ? " °C" : ""}</span>
-                    {/each}
-                    <span>Boost override</span><span>{boostOverride > 0 ? `+${boostOverride}` : boostOverride} MHz</span>
-                  </div>
-                {:else if id === "co"}
-                  {#if coUsed}
-                    <div class="bars" class:pend={coPending}>
-                      {#each coUsed.vals as v, i}
-                        <div class="barcol" title="Core {i}: {v ?? '?'}">
-                          <div class="bartrack">{#if v}<i class:neg={v < 0} style="height:{(Math.abs(v) / coMax) * 50}%; {v < 0 ? 'top:50%' : 'bottom:50%'}"></i>{/if}<span class="zero"></span></div>
-                          <span class="bv mono" class:neg={v < 0} class:posv={v > 0}>{v === undefined ? "?" : v > 0 ? `+${v}` : v}</span>
-                          <span class="bi">{i}</span>
-                        </div>
-                      {/each}
-                    </div>
-                  {:else}<div class="hl"><div class="lbl">Curve Optimizer</div><div class="big">Disabled</div></div>{/if}
-                {:else if id === "memory"}
-                  {@const sp = fact("Memory Target Speed")}
-                  <div class="hl"><div class="lbl">Memory speed</div><div class="big" class:pend={sp.pend}>{sp.text.replace(/ MTs$/, "")} <small>{mtUnit(sp.text)}</small></div></div>
-                  <div class="kv">
-                    {#each [["Infinity Fabric Frequency and Dividers", "FCLK"], ["UCLK DIV1 MODE", "UCLK"]] as [p, l]}
-                      {@const f = fact(p)}<span>{l}</span><span class:pend={f.pend}>{f.text}</span>
-                    {/each}
-                    {#if true}{@const vdd = [fact("DIMM VDD Adjust"), fact("DIMM VDDQ Adjust")]}<span>VDD · VDDQ</span><span class:pend={vdd[0].pend || vdd[1].pend}>{mv(vdd[0].text)} · {mv(vdd[1].text)} V</span>{/if}
-                    <span>Timings</span><span class="mono">{["Tcl", "Trcd Rd", "Trp", "Tras"].map((p) => fact(p).text).join("-")}</span>
-                  </div>
-                {:else if id === "snapshots"}
-                  <div class="hl"><div class="lbl">Last snapshot</div><div class="big">{lastSnap ? fmtAgo(lastSnap.time) : "None"}</div>{#if lastSnap}<div class="cap">{cap1(lastSnap.reason)}</div>{/if}</div>
-                  {#if lastSnap}<div class="kv"><span>Taken</span><span>{fmtTime(lastSnap.time)}</span><span>Kept</span><span>{snaps.length}</span></div>{/if}
-                {:else if id === "profiles"}
-                  {@const act = seed?.kind === "cmo" ? profiles?.find((p) => p.path === seed.path) : null}
-                  {@const head = act ?? profiles?.[0]}
-                  {#if head}
-                    <div class="hl"><div class="lbl">{act ? "Active" : "Newest"}</div><div class="big">{head.name}.CMO</div><div class="cap">{head.place === "drive" ? info?.drive : "BiosTunerData"} · {fmtTime(head.modified)}</div></div>
-                    {@const fl = fitList("profiles", profiles.filter((p) => p !== head))}
-                    <div class="fill kv kvfit" data-fill="profiles">{#each fl.shown as p (p.path)}<button class="pitem fline" onclick={() => startFrom("seed_cmo", { path: p.path })} title="Start from {p.name}.CMO"><span>{p.name}</span><span>{p.place === "drive" ? info?.drive : "saved"} · {fmtDay(p.modified)}</span></button>{/each}
-                      {#if fl.more}<button class="pitem fline muted" onclick={() => go({ kind: "profiles" })}><span>+{fl.more} more</span><span></span></button>{/if}</div>
-                  {:else}<div class="hl"><div class="lbl">Profiles</div><div class="big">None</div><div class="cap">No .CMO files on {info?.drive ?? "the drive"}.</div></div>{/if}
-                {:else}
-                  {@const rows = pinnedRows(fid)}
-                  {@const nd = notDefault(fid)}
-                  <div class="hl"><div class="lbl">Not default</div><div class="big">{nd} <small>of {countShown(fid)}</small></div></div>
-                  {#if rows.length}
-                    {@const fl = fitList(id, rows)}
-                    <div class="fill kv kvfit" data-fill={id}>
-                      {#each fl.shown as it (it.id)}
-                        <span class="fline" title={promptOf(it)}>{promptOf(it)}</span><span class:pend={it.id in pending}>{it.kind === "string" ? values.texts[it.id] : labelOf(it, getv(it.id))}</span>
-                      {/each}
-                      {#if fl.more}<button class="link fline" onclick={() => go({ kind: "form", form: fid })}>+{fl.more} more</button><span></span>{/if}
-                    </div>
-                  {/if}
-                {/if}
+              {#if (CARDS[id] || (id.startsWith("form:") && forms[id.slice(5)])) && lay[id]}
+                <div class="cell" class:lifted={dragId === id} class:swap={dragId && dragId !== id && dropAt && lay[id][0] === dropAt.r && lay[id][1] === dropAt.c} data-card={id} data-fixed={!VARIABLE(id)} role="listitem"
+                  style={dragId === id && ghost ? `position: fixed; left: ${ghost.x}px; top: ${ghost.y}px; width: ${ghost.w}px; height: ${ghost.h}px;` : `grid-row: ${lay[id][0] + 1}; grid-column: ${lay[id][1] + 1};`}>
+                  <Card c={cardOf(id)} onpress={(e) => cardDown(e, id)} onremove={() => saveCards(cards.filter((c) => c !== id))} />
                 </div>
-
-                <!-- Footer (one line): what to act on, or what to look up otherwise. -->
-                <div class="cardfoot">
-                  {#if id === "bios"}
-                    {#if asusNewest === undefined}<span>ASUS list: reading</span>
-                    {:else if asusNewest === null}<span>ASUS list not readable</span>
-                    {:else if Number(asusNewest.version) > Number(info?.system?.bios)}<span title="Newer BIOS on ASUS">Newer: <b>{asusNewest.version}</b>{asusNewest.release ? "" : " beta"}</span><button class="link act" onclick={() => go({ kind: "firmware" })}>Update</button>
-                    {:else}<span>Newest on ASUS: <b>{asusNewest.version}</b></span>{/if}
-                  {:else if id === "cpu"}
-                    <span title={peak?.core != null ? `Clock peak on core ${peak.core}` : ""}>Peak <b>{peak ? `${peak.w.toFixed(1)} W` : "–"}</b> · <b>{peak?.mhz ? `${(peak.mhz / 1000).toFixed(2)} GHz` : "–"}</b></span><button class="link act" onclick={() => (peak = null)}>Reset</button>
-                  {:else if id === "pbo"}
-                    {#if ratedBoost}<span title="Rated {(ratedBoost / 1000).toFixed(2)} GHz {boostOverride >= 0 ? '+' : '−'} {Math.abs(boostOverride)} MHz override">Max boost <b>{((ratedBoost + boostOverride) / 1000).toFixed(2)} GHz</b> · rated {(ratedBoost / 1000).toFixed(2)}</span>
-                    {:else}<span>Boost override <b>{boostOverride > 0 ? "+" : ""}{boostOverride} MHz</b></span>{/if}
-                  {:else if id === "co"}
-                    {#if coUsed}
-                      {@const vs = coUsed.vals.filter((v) => v !== undefined)}
-                      <span>Active: <b>{coUsed.src}</b>, {coUsed.label} · mean <b>{fmtSigned(Math.round(vs.reduce((a, v) => a + v, 0) / Math.max(1, vs.length)))}</b> · range <b>{fmtSigned(Math.min(...vs))}…{fmtSigned(Math.max(...vs))}</b></span>
-                    {:else}<span>Disabled in AMD Overclocking and Ai Tweaker.</span>{/if}
-                  {:else if id === "memory"}
-                    {@const tuner = field("VARSTORE_OCMR_SETTINGS_NAME", "AiOcTuner")}
-                    <span><b>{tuner ? labelOf(tuner, getv(tuner.id)) : "–"}</b> · Ai Tweaker</span>
-                  {:else if id === "snapshots"}
-                    {#if lastDiff}<span title="Settings that differ between the last snapshot and the BIOS now"><b>{lastDiff.n}</b> differ from now</span><button class="link act" onclick={() => { go({ kind: "snapshots" }); compareSnap(lastDiff.name); }}>Compare</button>
-                    {:else}<span>No snapshot to compare.</span><button class="link act" onclick={takeSnap}>Take a snapshot</button>{/if}
-                  {:else if id === "profiles"}
-                    {@const match = profiles?.find((p) => p.differs_from_bios === 0)}
-                    {#if match}<span class="dot ok"></span><span>BIOS = <b>{match.name}.CMO</b></span>
-                    {:else}<span class="dot warn"></span><span>BIOS matches no profile</span>{/if}
-                    <button class="iconbtn sm act" title="Read {info?.drive ?? 'the drive'} again" aria-label="Read the profiles again" disabled={profilesReading} onclick={rereadProfiles}><Icon name="restart" size={12} /></button>
-                  {:else}
-                    <span><b>{notDefault(fid)}</b> not default · <b>{pendingUnder(fid)}</b> changing</span>
-                  {/if}
-                </div>
-              </section>
-              </div>
               {/if}
+            {/each}
+            {#each slots as sl (`${sl.r},${sl.c}`)}
+              <div class="slot" class:hot={dropAt?.r === sl.r && dropAt?.c === sl.c} class:origin={sl.origin} class:fresh={sl.fresh} style="grid-row: {sl.r + 1}; grid-column: {sl.c + 1};">{sl.origin ? "" : sl.fresh ? "new row" : ""}</div>
             {/each}
           </div>
           <button class="addcard" onclick={() => (dialog = { kind: "addcard" })}><Icon name="plus" size={14} />Add a card</button>
@@ -1114,67 +1085,27 @@
   .sect { display: flex; align-items: baseline; gap: 12px; margin-top: 4px; }
   .sect h2 { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
 
-  /* As many columns as fit at 300 px or more (the grid's own width, so the changes panel counts). */
-  .grid { display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); grid-auto-rows: var(--rowh); grid-auto-flow: row dense; gap: 12px; }
+  /* Overview grid: as many columns as fit at 300 px or more (the grid's own width, so the changes panel counts); one
+     row height (--rowh, see layoutCards); every card in the cell the user chose (grid-row / grid-column). */
+  .grid { display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); grid-auto-rows: var(--rowh); gap: 12px; }
   .grid.measuring { grid-auto-rows: auto; align-items: start; }
-  .grid.measuring .card { height: auto; }
-  .grid.measuring .kv { flex: none; }
-  .grid.measuring .bars, .grid.measuring .bartrack, .grid.measuring .fill { flex: none; }
   .cell { position: relative; min-width: 0; min-height: 0; }
-  .cell > .card { height: 100%; box-sizing: border-box; overflow: hidden; }
-  /* Card pattern (one spacing scale): 16 px sides, 14 px top; title row 20 px; body and footer start under the title
-     text (icon 14 px + gap 8 px); blocks 12 px apart, lines in a block 4 px apart; footer band 36 px. */
-  .overview .card { padding: 14px 16px 0; gap: 0; }
-  .overview .card h3 { height: 20px; }
-  .grip { position: absolute; left: 2px; top: 18px; color: var(--faint); display: grid; opacity: 0; transition: opacity 0.1s; pointer-events: none; }
-  .card:hover .grip { opacity: 1; }
-  .cbody { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-left: 22px; }
-  .hl { margin-top: 12px; min-width: 0; }
-  .lbl { font-size: 12px; line-height: 16px; color: var(--muted); }
-  .hl .big { line-height: 28px; }
-  .big small { font-size: 13px; font-weight: 400; color: var(--muted); letter-spacing: 0; }
-  .cap { font-size: 12px; line-height: 16px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  /* Values are never cut: the value column takes its full width, a long label is cut instead. */
-  /* The labels set the first column (fixed, so live values do not move them); values fill the rest, right-aligned,
-     never cut. Pinned pages and profile lists cut the long label instead (kvfit). */
-  .cbody .kv { margin-top: 12px; gap: 4px 16px; line-height: 16px; grid-template-columns: auto 1fr; }
-  .cbody .kv > :nth-child(even) { overflow: visible; text-overflow: clip; }
-  .cbody .kv.kvfit { grid-template-columns: minmax(0, 1fr) auto; }
-  .cardfoot { height: 36px; flex: none; display: flex; align-items: center; gap: 8px; margin: 0 -16px; padding: 0 16px 0 38px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; }
-  .cardfoot > span { overflow: hidden; text-overflow: ellipsis; }
-  .cardfoot b { color: var(--text); font-weight: 600; }
-  .cardfoot .act { margin-left: auto; flex: none; }
-  .dot { width: 6px; height: 6px; border-radius: 3px; flex: none; }
-  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); }
-  .kvfit .pitem { display: contents; cursor: pointer; }
-  .kvfit .pitem > span:first-child { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .kvfit .pitem > span:last-child { text-align: right; white-space: nowrap; }
-  .kvfit .pitem:hover > span { color: var(--strong); }
-  /* Lines spread over the free height: key/value rows evenly, the bars grow, a list fills and is cut by whole lines. */
-  .card .kv.kvfit { align-content: start; grid-template-columns: minmax(0, 1fr) auto; }
-  .kvfit > span:nth-child(odd) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .fill { flex: 1; min-height: 0; overflow: hidden; align-content: start; }
-  .cell.span2 { grid-column: span 2; }
-  .cell.dragging { opacity: 0.4; }
-  .cell.dragging .card h3 { cursor: grabbing; }
-  .cell.dropbefore::before, .cell.dropafter::after { content: ""; position: absolute; top: 0; bottom: 12px; width: 2px; border-radius: 1px; background: var(--accent-2); }
-  .cell.dropbefore::before { left: -7px; }
-  .cell.dropafter::after { right: -7px; }
-  .card h3 { cursor: grab; }
-  .card:hover .grip { opacity: 1; }
+  /* The card being moved follows the pointer above the page. */
+  .cell.lifted { z-index: 40; pointer-events: none; transform: rotate(-1deg); filter: drop-shadow(0 14px 28px rgba(0, 0, 0, 0.55)); opacity: 0.96; }
+  .grid.dragging, .grid.dragging :global(*) { cursor: grabbing !important; }
+  /* Slots: the free cells while a card is moved, the one under the pointer lit, the one it left outlined. */
+  /* A card under the pointer: the moved card takes its cell and it takes the moved card's. */
+  .cell.swap::after { content: ""; position: absolute; inset: -1px; border: 2px solid var(--accent-2); border-radius: 9px; pointer-events: none; }
+  .slot { border: 1px dashed var(--line-2); border-radius: 8px; display: grid; place-items: center; color: var(--faint); font-size: 11px; }
+  .slot.fresh { border-style: dotted; }
+  .slot.origin { border-color: #555; background: repeating-linear-gradient(45deg, transparent 0 6px, rgba(255, 255, 255, 0.025) 6px 12px); }
+  .slot.hot { border: 2px solid var(--accent-2); background: rgba(77, 170, 252, 0.08); color: var(--accent-2); }
+  /* The close button of the how-it-works strip (cards have the same one in Card.svelte). */
+  .cclose { position: absolute; top: 0; right: 0; width: 16px; height: 14px; border-radius: 0 7px 0 4px; opacity: 0; transition: opacity 0.1s; z-index: 1; }
+  .guide:hover .cclose, .cclose:focus-visible { opacity: 1; }
   .hgap { flex: 1; }
-  .ctitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-  .iconbtn.sm { width: 20px; height: 20px; }
-  /* One close button for the cards and the guide: top-right corner, shown while the pointer is over the card. */
-  .cclose { position: absolute; top: 1px; right: 1px; width: 18px; height: 18px; border-radius: 0 7px 0 4px; opacity: 0; transition: opacity 0.1s; z-index: 1; }
-  .card:hover .cclose, .guide:hover .cclose, .cclose:focus-visible { opacity: 1; }
-  .card h3 { touch-action: none; user-select: none; }
-  .card { position: relative; }
-  .cpath { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: -4px; }
-  .clamp1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .addcard { width: 100%; height: 40px; flex: none; display: flex; align-items: center; justify-content: center; gap: 8px; border: 1px dashed var(--line-2); border-radius: 8px; background: transparent; color: var(--faint); font-size: 12px; cursor: pointer; }
   .addcard:hover { color: var(--text); border-color: #4a4a4a; background: var(--hover); }
-  .pitem.cur { color: var(--accent-2); }
   .guide { position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel); padding: 12px 36px 12px 4px; }
   .gstep { display: flex; gap: 10px; padding: 0 12px; border-left: 1px solid var(--line); min-width: 0; }
   .gstep:first-child { border-left: 0; }
@@ -1187,31 +1118,10 @@
   .pinbtn.on { color: var(--accent-2); border-color: #1b4f7a; }
   .folderline { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); padding: 0 2px; }
   .folderline .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
-  .plist { display: grid; gap: 2px; margin: 0 -6px; }
-  .pitem { all: unset; display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 4px; cursor: pointer; color: var(--text); font-size: 13px; }
-  .pitem:hover { background: var(--hover); }
-  .card { background: var(--panel); border: 1px solid var(--line-2); border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-  .card h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); display: flex; align-items: center; gap: 8px; text-transform: uppercase; letter-spacing: 0.05em; }
-  .card h3 .link { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
-  .src { font-size: 10px; text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--faint); border: 1px solid var(--line-2); border-radius: 8px; padding: 0 6px; }
-  .big { font-size: 22px; color: var(--strong); font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .big.pend, .pend { color: var(--pending) !important; }
-  .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; font-size: 12px; }
-  .kv > :nth-child(odd) { color: var(--muted); }
-  .kv > :nth-child(even) { color: var(--text); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pend { color: var(--pending) !important; }
   .okc { color: var(--ok) !important; }
-  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: auto; }
   .note { font-size: 12px; color: var(--muted); line-height: 1.5; }
   .note b { color: var(--text); font-weight: 600; }
-  .bars { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(16, 1fr); gap: 4px; margin-top: 12px; }
-  .barcol { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; }
-  .bartrack { position: relative; width: 6px; flex: 1; min-height: 84px; background: #1d1d1d; border-radius: 2px; }
-  .bartrack i { position: absolute; left: 0; right: 0; background: var(--pos); border-radius: 2px; }
-  .bartrack i.neg { background: var(--neg); }
-  .zero { position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--line-2); }
-  .bv { font-size: 11px; color: var(--muted); }
-  .bv.neg { color: var(--neg); } .bv.posv { color: var(--pos); }
-  .bi { font-size: 10px; color: var(--faint); }
 
   .diff { border-bottom: 1px solid var(--line); background: #222223; padding: 8px 12px 10px 44px; display: grid; gap: 3px; font-size: 12px; }
   .drow { display: flex; align-items: center; gap: 8px; color: var(--faint); }

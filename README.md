@@ -49,5 +49,5 @@ cargo test
 cargo build --release --target x86_64-pc-windows-gnu --workspace
 ```
 
-`node build/ui-shots.js OUT` takes screenshots of the UI against a mocked backend (`build/ui-mock.js`) and fails on
+`node build/layout-test.mjs` checks the overview's card placement rules; `node build/ui-shots.js OUT` takes screenshots of the UI against a mocked backend (`build/ui-mock.js`) and fails on
 any error in the page. `python3 build/make-icon.py` draws the icon.

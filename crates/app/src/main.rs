@@ -27,8 +27,9 @@ struct Settings {
     drive: Option<String>,
     /// Where snapshots are kept (None: BiosTunerData/snapshots). The CLI reads it too (paths::snapshots_dir).
     snapshot_dir: Option<String>,
-    /// The overview's cards in their order ("bios", "cpu", ..., "form:<page id>" for a pinned page); None: the default.
-    overview: Option<Vec<String>>,
+    /// The overview: { cards: ["bios", ..., "form:<page id>"], layouts: { "<columns>": { id: [row, col] } } } (the
+    /// page reads and writes it; an older plain list of ids is read as the cards in reading order). None: the default.
+    overview: Option<serde_json::Value>,
     /// The "how it works" strip on the overview is closed.
     guide_hidden: bool,
 }
@@ -147,7 +148,7 @@ struct Info {
     snapshot_dir: String,
     /// The snapshots folder is one the user chose.
     snapshot_custom: bool,
-    overview: Option<Vec<String>>,
+    overview: Option<serde_json::Value>,
     guide_hidden: bool,
     /// Stores a .CMO carries (settings outside them are shown only).
     profile_stores: Vec<String>,
@@ -238,9 +239,9 @@ fn set_snapshot_dir(st: State<'_, AppState>, path: Option<String>) -> Result<Str
     Ok(to.display().to_string())
 }
 
-/// The overview's cards in their order.
+/// The overview's cards and their cells.
 #[tauri::command]
-fn set_overview(st: State<'_, AppState>, cards: Vec<String>) {
+fn set_overview(st: State<'_, AppState>, cards: serde_json::Value) {
     st.settings.lock().unwrap().overview = Some(cards);
     save_settings(&st);
 }

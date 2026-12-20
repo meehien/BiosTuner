@@ -1,5 +1,16 @@
 # BiosTuner features
 
+## 0.8.0 (#15)
+- Every overview card is drawn by one component (Card.svelte) from data, with one set of size variables (size B:
+  title 11 px, big value 20 px, rows 12 px, footer 32 px); details form one group in the middle between the big value
+  and the footer; footers start at the title icon.
+- Cards sit in cells the user chooses (ui/src/layout.js: one layout per column count, empty cells kept, a card dropped
+  on a card swaps with it, a new row below the last); the grip and the title move a card, which follows the pointer
+  where it was grabbed; slots and the target show while dragging. build/layout-test.mjs checks the rules.
+- Profile rows are one element each (subgrid): every second row was right-aligned before, from styles meant for
+  label/value pairs.
+- Curve Optimizer card in one column: two rows of eight thin bars (one per CCD), orange above zero, blue below.
+
 ## 0.7.0 (#13, #14)
 - Settings catalogues (#13): make-catalog.py kept the scope of an expression opcode (scope bit, e.g. EqIdVal 12 86)
   off its stack, so that opcode's End closed the condition and the next End the question; options after a nested
