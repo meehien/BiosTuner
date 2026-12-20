@@ -110,7 +110,7 @@
   </div>
 
   {#if putPath}
-    <div class="banner info"><Icon name="check" /><div><b>{putPath}</b> is ready for EZ Flash. A snapshot of the settings was taken first: a BIOS update sets them back to their defaults. Profiles saved under one BIOS version do not load in another, so the settings go back by hand after the update.</div></div>
+    <div class="banner info"><Icon name="check" /><div><b>{putPath}</b> is ready for EZ Flash. A snapshot of the settings was taken first: a BIOS update sets them back to their defaults. Save a .CMO before the update to bring them back; settings that ran under the old BIOS can need retuning under the new one.</div></div>
   {/if}
 
   {#if checked}

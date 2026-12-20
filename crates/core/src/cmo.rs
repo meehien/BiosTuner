@@ -228,7 +228,7 @@ pub fn render(cat: &Catalog, template: &[u8], state: &State) -> Result<Vec<u8>> 
         let data = &state.stores.get(*store).with_context(|| format!("store {store} ({name}) was not read"))?.data;
         let pairs = hex_pairs(&text, r.clone());
         if pairs.len() != data.len() {
-            bail!("{name}: the template holds {} bytes, the store {}: the template is from another BIOS version", pairs.len(), data.len());
+            bail!("{name}: the template holds {} bytes, the store {}: the template does not match this BIOS", pairs.len(), data.len());
         }
         for (p, b) in pairs.iter().zip(data) {
             let h = format!("{b:02X}");
@@ -296,7 +296,7 @@ pub fn label(it: &Item, v: u64) -> String {
 
 /// The text to write a profile on, and where it came from: the starting profile's own text when there is one,
 /// else BiosTuner's template for this BIOS version, else the first .CMO among `others` (the chosen drive, saved
-/// profiles) whose blocks fit these stores. A template from another BIOS version never fits (block sizes differ).
+/// profiles) whose blocks fit these stores. A template whose block sizes differ from the stores never fits.
 pub fn choose_template(cat: &Catalog, bios: &str, state: &State, own: Option<&[u8]>, others: &[std::path::PathBuf]) -> Result<(Vec<u8>, String)> {
     if let Some(t) = own.filter(|t| template_fits(cat, t, state)) {
         return Ok((t.to_vec(), "the profile it starts from".into()));
