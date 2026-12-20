@@ -14,7 +14,8 @@ setup screen) can be changed; "Save .CMO" writes all of them, with the changes, 
 and one hex dump per store. BiosTuner writes a profile on the text of the starting profile, or on its own template of
 BIOS 1805 (`catalog/1805/profile-template.cmo`, ASUS's text with zeroed values, made by
 `tools/make-profile-template.py`), replaces only the hex digits, compresses it with a port of EDK II's EfiCompress
-(byte-identical to ASUS's files) and reads it back. Profiles only load under the BIOS version they were saved on.
+(byte-identical to ASUS's files) and reads it back. A profile is checked against
+the stores of the installed BIOS before it is written (block sizes must match).
 
 Ai Tweaker keeps some settings as text with a number next to it (DRAM timings: "30" and 30, "Auto" and 0). Such a
 field is editable when this plain mapping holds in the starting values; both change together. Text fields in other
