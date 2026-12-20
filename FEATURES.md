@@ -2,6 +2,9 @@
 
 What each version added, with the issue it came from.
 
+## 0.9.1 (#23)
+- The search lists the settings with the text in their name first, followed by those that have it only in their help (#23). Before this a match in the help came first, because its position in the name counted as -1 and so sorted before every real position.
+
 ## 0.9.0 (#22)
 - BiosTuner-Slint.exe is the same app with a UI in Slint (#22). The program draws the window itself, so it needs no WebView2 and runs as one process. It reads and writes the same BiosTunerData as BiosTuner.exe, which means the two can be tried on the same PC with the same settings, profiles and snapshots. The look follows the Tauri UI of tag v0.8.4 with the same sizes and colours. All the logic of the UI moved to Rust in the file app.rs of the desktop crate: the tree, the pages of settings with the conditions of the BIOS, the overview cards and their placement, the changes, the dialogs and the BIOS updates. The Svelte UI stays until the Slint one replaces it.
 - The build of the Slint app needs only Rust and a linker (no Node). Its checks run in Rust on the testing backend of Slint, with the stand-in backend the old checks had in JavaScript (mock.rs), and the program `biostuner-shots` draws the views with the software renderer of Slint for the pictures.

@@ -618,9 +618,12 @@
     if (!cat || q.length < 2) return [];
     return cat.items
       .filter((i) => (showHidden || !vis(i).hidden) && (i.prompt.toLowerCase().includes(q) || (i.help ?? "").toLowerCase().includes(q)))
-      .sort((a, b) => !editable(a) - !editable(b) || a.prompt.toLowerCase().indexOf(q) - b.prompt.toLowerCase().indexOf(q))
+      // Matches in the name first (by where they start), then those only in the help.
+      .sort((a, b) => !editable(a) - !editable(b) || namePos(a, q) - namePos(b, q))
       .slice(0, 200);
   });
+
+  const namePos = (i, q) => { const k = i.prompt.toLowerCase().indexOf(q); return k < 0 ? Infinity : k; };
 
   function rowsOf(fid) {
     return shownItems(fid).filter((i) => filter === "all" || (filter === "pending" ? i.id in pending : i.default != null && getv(i.id) !== undefined && getv(i.id) !== i.default));

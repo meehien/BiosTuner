@@ -42,7 +42,14 @@ const views = [
     if (n !== 4) throw new Error(`expected 4 pending changes, got ${n}`);
   }],
   ["05-memory-timings", async (p) => { await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('DDR and Infinity Fabric')"); await p.click(".subform:has-text('DDR Options')"); await p.click(".subform:has-text('DDR Timing Configuration')"); await p.click(".subform:has-text('DDR SPD Timing')"); await p.waitForSelector(".setting:has-text('Trfc1')"); }],
-  ["06-search", async (p) => { await p.fill(".search input", "trfc"); await p.waitForSelector(".setting .path"); }],
+  ["06-search", async (p) => {
+    // Settings with the text in their name come before those that have it only in the help (#23).
+    await p.fill(".search input", "curve optimizer"); await p.waitForSelector(".setting .path");
+    const names = (await p.locator(".setting .name > span:first-child").allInnerTexts()).map((t) => t.toLowerCase());
+    const k = names.findIndex((n) => !n.includes("curve optimizer"));
+    if (k === 0 || (k > 0 && names.slice(k).some((n) => n.includes("curve optimizer")))) throw new Error(`search order: ${names.join(" | ")}`);
+    await p.fill(".search input", "trfc"); await p.waitForSelector(".setting .path");
+  }],
   ["07-save-dialog", async (p) => {
     await p.waitForSelector(".seedchip[aria-label='Load (now: BIOS 1805)']");
     await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('Precision Boost Overdrive')");

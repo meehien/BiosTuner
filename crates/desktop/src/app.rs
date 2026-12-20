@@ -1808,7 +1808,8 @@ impl App {
             .filter(|(k, i)| (self.show_hidden || !self.d.vis[*k].hidden) && (i.prompt.to_lowercase().contains(&q) || i.help.to_lowercase().contains(&q)))
             .map(|(_, i)| i)
             .collect();
-        let pos = |i: &Item| i.prompt.to_lowercase().find(&q).map(|p| p as i64).unwrap_or(-1);
+        // Matches in the name first (by where they start), then those only in the help.
+        let pos = |i: &Item| i.prompt.to_lowercase().find(&q).unwrap_or(usize::MAX);
         self.cat = Some(cat.clone());
         hits.sort_by_key(|i| (!self.editable(i), pos(i)));
         hits.truncate(200);
