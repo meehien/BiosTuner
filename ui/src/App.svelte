@@ -151,6 +151,26 @@
   function togglePin(fid) {
     saveCards(pinned(fid) ? cards.filter((c) => c !== `form:${fid}`) : [...cards, `form:${fid}`]);
   }
+  // Cards move with the pointer (pointer events: WebView2 under Tauri does not deliver HTML drag and drop).
+  let press = null;                    // {id, x, y} while the button is down on a card's title
+  function cardDown(e, id) {
+    if (e.button !== 0 || e.target.closest("button, a, input")) return;
+    press = { id, x: e.clientX, y: e.clientY };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
+  function cardMove(e) {
+    if (!press) return;
+    if (!dragId && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 5) return;
+    dragId = press.id;
+    const cell = document.elementsFromPoint(e.clientX, e.clientY).map((el) => el.closest?.(".cell[data-card]")).find((c) => c && c.dataset.card !== dragId);
+    if (!cell) { dropAt = null; return; }
+    const r = cell.getBoundingClientRect();
+    dropAt = { id: cell.dataset.card, after: e.clientX > r.left + r.width / 2 };
+  }
+  function cardUp() {
+    if (dragId && dropAt) dropCard(dropAt.id, dropAt.after);
+    press = null; dragId = null; dropAt = null;
+  }
   function dropCard(target, after) {
     if (!dragId || dragId === target) return;
     const c = cards.filter((x) => x !== dragId);
@@ -189,7 +209,9 @@
     if (v.kind === "settings") { loadDrives(); loadCatalogs(); }
     document.querySelector("main")?.scrollTo(0, 0);
   }
-  const isOn = (e) => (e.kind ? view.kind === e.kind : view.kind === "form" && crumbs(view.form)[0] === e.form);
+  // Standard tree selection: only the open page is highlighted; the menus above it show stronger text.
+  const isOn = (e) => (e.kind ? view.kind === e.kind : view.kind === "form" && view.form === e.form);
+  const inPath = (e) => !!e.form && view.kind === "form" && view.form !== e.form && crumbs(view.form)[0] === e.form;
 
   // ---- data
   async function load() {
@@ -453,7 +475,7 @@
         {#if sec.title}<div class="sechead">{sec.title}</div>{/if}
         {#each sec.entries as e}
           {@const open = e.form && expanded[e.form]}
-          <div class="navrow" class:on={isOn(e)}>
+          <div class="navrow" class:on={isOn(e)} class:inpath={inPath(e)}>
             <button class="navbtn" onclick={() => go(e.kind ? { kind: e.kind } : { kind: "form", form: e.form })}>
               <Icon name={e.icon} size={16} />
               <span class="lbl" title={e.label}>{e.label}</span>
@@ -522,7 +544,7 @@
               <div class="gstep"><span class="gn">2</span><div><b>Change settings</b><span>menus on the left, or Ctrl F</span></div></div>
               <div class="gstep"><span class="gn">3</span><div><b>Save .CMO</b><span>all settings, to {info?.drive ?? "the chosen drive"}</span></div></div>
               <div class="gstep"><span class="gn">4</span><div><b>Load it in the BIOS</b><span>Tool › ASUS User Profile</span></div></div>
-              <button class="iconbtn gclose" title="Hide this (Settings brings it back)" aria-label="Hide the guide" onclick={() => setGuide(true)}><Icon name="x" size={14} /></button>
+              <button class="iconbtn cclose gclose" title="Hide (Settings brings it back)" aria-label="Hide the guide" onclick={() => setGuide(true)}><Icon name="x" size={14} /></button>
             </section>
           {/if}
           <div class="grid">
@@ -530,12 +552,9 @@
               {@const fid = id.startsWith("form:") ? id.slice(5) : null}
               {#if CARDS[id] || (fid && forms[fid])}
               <div class="cell" class:wide={WIDE.has(id)} class:dragging={dragId === id} class:dropbefore={dropAt?.id === id && !dropAt.after} class:dropafter={dropAt?.id === id && dropAt.after} use:masonry
-                role="listitem" data-card={id}
-                ondragover={(e) => { if (!dragId || dragId === id) return; e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); dropAt = { id, after: e.clientX > r.left + r.width / 2 }; }}
-                ondragleave={() => { if (dropAt?.id === id) dropAt = null; }}
-                ondrop={(e) => { e.preventDefault(); dropCard(id, dropAt?.after ?? false); dragId = null; dropAt = null; }}>
+                role="listitem" data-card={id}>
               <section class="card copyhost">
-                <h3 draggable="true" title="Drag to move" ondragstart={(e) => { dragId = id; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", id); }} ondragend={() => { dragId = null; dropAt = null; }}>
+                <h3 title="Drag to move" onpointerdown={(e) => cardDown(e, id)} onpointermove={cardMove} onpointerup={cardUp} onpointercancel={cardUp}>
                   <span class="grip"><Icon name="grip" size={12} /></span>
                   {#if id === "bios"}<Icon name="chip" size={14} />BIOS
                   {:else if id === "cpu"}<Icon name="monitor" size={14} />CPU now <span class="src" title="Windows' performance counters: the CPU's RAPL energy counters and the clocks Windows measures; updated every second">Windows</span>
@@ -553,7 +572,7 @@
                   {:else if id === "snapshots"}<button class="link" onclick={() => go({ kind: "snapshots" })}>Open</button>
                   {:else if id === "profiles"}<button class="link" onclick={() => go({ kind: "profiles" })}>Open</button>
                   {:else if fid}<button class="link" onclick={() => go({ kind: "form", form: fid })}>Open</button>{/if}
-                  <button class="iconbtn sm cremove" title="Remove from the overview" aria-label="Remove {CARDS[id] ?? forms[fid]?.title} from the overview" onclick={() => saveCards(cards.filter((c) => c !== id))}><Icon name="x" size={12} /></button>
+                  <button class="iconbtn cclose cremove" title="Remove from the overview" aria-label="Remove {CARDS[id] ?? forms[fid]?.title} from the overview" onclick={() => saveCards(cards.filter((c) => c !== id))}><Icon name="x" size={14} /></button>
                 </h3>
 
                 {#if id === "bios"}
@@ -710,12 +729,12 @@
                 </div>
               {/each}
             </div>
-          {:else}<div class="emptybox">No .CMO profiles yet. “Save .CMO” writes every setting (the starting point with your changes) to {info?.drive ?? "the drive chosen in Settings"}; the BIOS loads it in Tool › ASUS User Profile › Load from USB. Profiles saved from the BIOS (Save to USB) show up here too.</div>{/if}
+          {:else}<div class="emptybox">No .CMO files on {info?.drive ?? "the drive"} or in BiosTunerData\profiles. The BIOS saves one in Tool › ASUS User Profile › Save to USB.</div>{/if}
         </div>
 
       {:else if view.kind === "snapshots"}
         <div class="page">
-          <div class="pagehead"><div><h1>Snapshots</h1><div class="sub">A snapshot is a copy of every BIOS settings store as Windows reads it at that moment. BiosTuner takes one before it puts a BIOS file on the drive; take one before you change things. Compare one with now, or start from it and save it as a .CMO.</div></div>
+          <div class="pagehead"><div><h1>Snapshots</h1><div class="sub">Copies of every BIOS settings store as Windows read them. One is taken before a BIOS file goes to the drive, because an update resets the settings. Compare one with now, or start from it and save it as a .CMO.</div></div>
             <button class="btn" onclick={takeSnap}><Icon name="plus" size={14} />Take a snapshot</button></div>
           <div class="folderline"><Icon name="folder" size={13} /><span class="mono grow" title={info?.snapshot_dir}>{info?.snapshot_dir ?? "–"}</span><button class="link" onclick={chooseSnapDir}>Change…</button><button class="link" onclick={() => invoke("open_folder", { name: "snapshots" }).catch((e) => (dialog = { kind: "error", text: String(e) }))}>Open</button></div>
           {#if snaps?.length}
@@ -744,10 +763,10 @@
 
       {:else if view.kind === "settings"}
         <div class="page">
-          <div class="pagehead"><div><h1>Settings</h1><div class="sub">BiosTuner keeps everything in the folder next to the program</div></div></div>
+          <div class="pagehead"><div><h1>Settings</h1></div></div>
           <div class="list">
             <div class="row"><div class="grow"><div class="t">Drive for profiles and BIOS files</div>
-              <div class="s">The BIOS reads FAT32 USB drives in Tool › ASUS User Profile › Load from USB and in EZ Flash 3.</div></div>
+              <div class="s">FAT32: the BIOS reads profiles and BIOS files only from FAT32 drives.</div></div>
               <select class="input drivesel" aria-label="Drive for profiles and BIOS files" value={info?.drive ?? ""} onchange={(e) => chooseDrive(e.currentTarget.value)}>
                 <option value="">none</option>
                 {#if info?.drive && !(drivesList ?? []).some((d) => d.letter === info.drive)}<option value={info.drive}>{info.drive} (not present)</option>{/if}
@@ -758,13 +777,12 @@
               {#if info?.snapshot_custom}<button class="btn" onclick={() => moveSnaps(null)} title="Move the snapshots back to BiosTunerData\snapshots">Default</button>{/if}
               <button class="btn" onclick={chooseSnapDir}><Icon name="folder" size={14} />Change…</button></div>
             <div class="row"><div class="grow"><div class="t">Settings catalogue</div>
-              <div class="s">In use: BIOS {info?.catalogue_bios}, {info?.catalogue_source === "built in" ? "built in" : info?.catalogue_source}{info?.catalogue_template ? ", with a profile template" : ", no profile template"}. {cat.items.length} settings in {cat.forms.length} pages, made from the BIOS image.</div>
+              <div class="s">In use: BIOS {info?.catalogue_bios}, {info?.catalogue_source === "built in" ? "built in" : info?.catalogue_source}{info?.catalogue_template ? ", with a profile template" : ", no profile template"}. {cat.items.length} settings in {cat.forms.length} pages.</div>
               {#if catalogsList?.length}<div class="s">Available: {catalogsList.map((c) => `BIOS ${c.bios} (${c.source === "built in" ? "built in" : "imported"})`).join(", ")}</div>{/if}</div>
               <button class="btn" onclick={importCatalogue}><Icon name="upload" size={14} />Import…</button></div>
-            <div class="row"><div class="grow"><div class="t">How-it-works strip on the overview</div><div class="s">The four steps from a starting point to a profile the BIOS loads.</div></div>
+            <div class="row"><div class="grow"><div class="t">How-it-works strip on the overview</div></div>
               <label class="toggle"><input type="checkbox" checked={!guideHidden} onchange={(e) => setGuide(!e.currentTarget.checked)} aria-label="Show the how-it-works strip" /><span>Show</span></label></div>
             <div class="row"><div class="grow"><div class="t">Data folder</div><div class="s mono">{info?.data_dir}</div></div><button class="btn" onclick={() => invoke("open_folder", { name: "" })}><Icon name="folder" size={14} />Open</button></div>
-            <div class="row"><div class="grow"><div class="t">CPU readings</div><div class="s">{live?.note || "Windows' performance counters, once a second: package and core power (the CPU's RAPL counters), clocks, load. Shown only; BiosTuner changes nothing at runtime."}</div></div></div>
           </div>
         </div>
       {/if}
@@ -789,7 +807,7 @@
             <button class="iconbtn" aria-label="Drop this change" title="Drop this change" onclick={() => setPending(p.item.id, undefined)}><Icon name="x" size={14} /></button>
           </div>
         {:else}
-          {#if !saved}<div class="cempty"><Icon name="sliders" size={28} /><p>Changed settings collect here.</p><p class="muted small">“Save .CMO” writes every setting with them as an ASUS profile on {info?.drive ?? "the chosen drive"}; the BIOS loads it in Tool › ASUS User Profile.</p></div>{/if}
+          {#if !saved}<div class="cempty"><Icon name="sliders" size={28} /><p>No changes.</p></div>{/if}
         {/each}
       </div>
       {#if pendingList.length}
@@ -860,7 +878,7 @@
             {#if dialog.r.for_this_bios}<button class="btn primary" onclick={() => invoke("restart_app")}>Start BiosTuner again</button>{/if}</div>
         {:else if dialog.kind === "delsnap"}
           <h3>Delete this snapshot?</h3>
-          <p>It is removed from BiosTunerData. The BIOS settings do not change.</p>
+          <p>It is deleted from {info?.snapshot_dir}.</p>
           <div class="actions"><button class="btn" onclick={() => (dialog = null)}>Cancel</button>
             <button class="btn danger" onclick={() => { const d = dialog; dialog = null; invoke("snapshot_delete", { name: d.name }).then(loadSnaps).catch((e) => (dialog = { kind: "error", text: String(e) })); }}>Delete</button></div>
         {:else}
@@ -913,7 +931,7 @@
   .navbtn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 8px; border: 0; background: transparent; color: var(--text); font-size: 13px; cursor: pointer; text-align: left; }
   .navrow.on .navbtn { color: var(--strong); }
   .navrow.sub .navbtn { height: 26px; padding-left: calc(10px + var(--d) * 16px); font-size: 12px; color: var(--muted); }
-  .navrow.sub.on .navbtn, .navrow.sub.inpath .navbtn { color: var(--strong); }
+  .navrow.sub.on .navbtn, .navrow.sub.inpath .navbtn, .navrow.inpath .navbtn { color: var(--strong); }
   .navrow :global(svg) { flex: none; }
   .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ro { color: var(--faint); display: grid; }
@@ -975,6 +993,7 @@
   .cell { position: relative; min-width: 0; }
   .cell.wide { grid-column: span 2; }
   .cell.dragging { opacity: 0.4; }
+  .cell.dragging .card h3 { cursor: grabbing; }
   .cell.dropbefore::before, .cell.dropafter::after { content: ""; position: absolute; top: 0; bottom: 12px; width: 2px; border-radius: 1px; background: var(--accent-2); }
   .cell.dropbefore::before { left: -7px; }
   .cell.dropafter::after { right: -7px; }
@@ -984,11 +1003,13 @@
   .hgap { flex: 1; }
   .ctitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .iconbtn.sm { width: 20px; height: 20px; }
-  .cremove { position: absolute; top: -9px; right: -9px; width: 20px; height: 20px; border-radius: 10px; background: var(--side); border: 1px solid var(--line-2); opacity: 0; transition: opacity 0.1s; }
-  .cremove:hover { background: #3a2222; border-color: #7a2525; color: var(--text); }
+  /* One close button for the cards and the guide: top-right corner, shown while the pointer is over the card. */
+  .cclose { position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; opacity: 0; transition: opacity 0.1s; }
+  .card:hover .cclose, .guide:hover .cclose, .cclose:focus-visible { opacity: 1; }
+  .card h3 .link { margin-right: 18px; }
+  .card h3 { touch-action: none; user-select: none; }
   .addcell { grid-column: 1 / -1; }
   .card { position: relative; }
-  .card:hover .cremove, .cremove:focus-visible { opacity: 1; }
   .cpath { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: -4px; }
   .clamp1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .addcard { width: 100%; height: 44px; display: flex; align-items: center; justify-content: center; gap: 8px; border: 1px dashed var(--line-2); border-radius: 8px; background: transparent; color: var(--faint); font-size: 12px; cursor: pointer; }
@@ -1002,7 +1023,6 @@
   .gstep span { color: var(--muted); }
   .gstep .link { font-size: 12px; }
   .gn { flex: none; width: 20px; height: 20px; border-radius: 10px; display: grid; place-items: center; font-size: 11px; font-weight: 600; color: var(--accent-2); border: 1px solid #1b4f7a; background: #1d2731; }
-  .gclose { position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; }
   .titlerow { display: flex; align-items: center; gap: 6px; }
   .pinbtn.on { color: var(--accent-2); border-color: #1b4f7a; }
   .folderline { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); padding: 0 2px; }

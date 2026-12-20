@@ -60,6 +60,9 @@
     pick(v);
   }
 
+  // The BIOS's help text, unless it only repeats the setting's name.
+  const norm = (t) => (t ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const help = $derived(norm(item.help) && norm(item.help) !== norm(item.prompt) ? item.help : "");
   const parts = $derived(matchParts(promptOf(item), query));
   const range = $derived(item.kind === "numeric" && item.max !== null && item.max < 4_000_000_000 ? `${(item.min ?? 0).toLocaleString("en-GB")} – ${item.max.toLocaleString("en-GB")}${item.step > 1 ? `, step ${item.step}` : ""}` : "");
 </script>
@@ -73,9 +76,9 @@
       <Copy text={promptOf(item)} label="Copy “{promptOf(item)}”" />
     </div>
     {#if path}<button class="path" onclick={onpath}>{path}</button>{/if}
-    {#if item.help}
+    {#if help}
       <div class="helpbox">
-        <div class="help" class:open use:measure>{item.help}</div>
+        <div class="help" class:open use:measure>{help}</div>
         {#if clamped || open}<button class="more" class:open onclick={() => (open = !open)}>{open ? "less" : "more"}</button>{/if}
       </div>
     {/if}
