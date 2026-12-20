@@ -1,59 +1,65 @@
 # BiosTuner
 
-BiosTuner reads every BIOS setting of an ASUS ROG STRIX X870-I GAMING WIFI from Windows, lets you change them and
-saves the result as an ASUS user profile (.CMO), which the BIOS loads in Tool › ASUS User Profile › Load from USB. It
-also downloads BIOS updates from ASUS, checks them and puts them on the same USB drive for ASUS EZ Flash 3. It is a
-portable Windows app (Rust, Tauri, Svelte) with a command line next to it.
+BiosTuner reads every BIOS setting of an ASUS ROG STRIX X870-I GAMING WIFI from Windows and saves an edited set as an ASUS user profile (.CMO) which the BIOS then loads like any other profile (Tool > ASUS User Profile > Load from USB). It also gets BIOS updates from ASUS, checks them and puts them on the same USB drive for EZ Flash 3. It runs as a portable app with a command line next to it.
 
 ![Overview](docs/overview.png)
 
-The app writes nothing to the firmware itself: a change reaches the BIOS only when the BIOS loads the profile through
-its own loader, which keeps Secure Boot, the BIOS's checks and its recovery in place. Reading the settings needs
-administrator rights (the firmware variables are only readable with the firmware privilege of an elevated process).
+I wrote it for an X870-I, however other ASUS AM5 boards that use the same setup modules should work once they have a settings catalogue (see below). BiosTuner is not affiliated with ASUS.
 
-BiosTuner knows the settings of a board and BIOS version from a settings catalogue. This repository has the
-catalogues of the X870-I's BIOS 1805 and 1817; [docs/new-bios-version.md](docs/new-bios-version.md) describes how a
-catalogue is made from ASUS's capsule, so another version (or another ASUS AM5 board with the same setup modules) can
-be added. BiosTuner is not affiliated with ASUS. The `set` command of the command line writes AMD Overclocking and
-Setup settings straight into NVRAM and is meant for tests only.
+## What it does
+
+- Shows every setting of the BIOS with its options, range, default and the BIOS's own rules on when a setting is hidden or greyed out (the menus look as in the setup screen, i.e. Ai Tweaker, AMD Overclocking, Advanced, AMD CBS, AMD PBS, Boot, Monitor and Tool).
+- Loads the values from the BIOS as it is now, from a .CMO or from a snapshot, and saves all of them with the changes as a new .CMO on a USB drive of your choice.
+- Keeps snapshots of the settings, so you can compare them with the BIOS later or start a new profile from one.
+- Downloads the BIOS versions ASUS has for the board, checks them (SHA-256 from ASUS, the signed capsule and the board name) and copies the .CAP to the drive for EZ Flash 3.
+- Shows the CPU power, clocks and load from the performance counters of Windows (read only, no driver).
+
+The app does not write to the firmware. A change only reaches the BIOS when you load the profile in the BIOS itself, which means Secure Boot, the checks of the BIOS and its recovery all stay as they are. Reading the settings needs administrator rights since Windows only gives the firmware variables to an elevated process.
 
 ## How it works
 
-The starting point is the BIOS as it is now, an ASUS profile (.CMO) or a snapshot. Every setting of the profile's
-eleven stores (Setup, Ai Tweaker, AMD CBS, AMD PBS, AMD Overclocking, USB, network stack, fans, monitoring, LEDs, the
-setup screen) can be changed; "Save .CMO" writes all of them, with the changes, to `<drive>\NAME.CMO` and a copy in
-`BiosTunerData/profiles`. The drive is chosen in Settings and kept. A .CMO is EFI-compressed text: C type definitions
-and one hex dump per store. BiosTuner writes a profile on ASUS's own profile text, taken from a .CMO your BIOS saved
-(Tool › ASUS User Profile › Save to USB; the starting profile, else any fitting .CMO on the drive), replaces only the
-hex digits, compresses it with a port of EDK II's EfiCompress (byte-identical to ASUS's files) and reads it back. The
-repository holds no .CMO file: save one profile from your BIOS once and put it on the drive. A profile is checked against
-the stores of the installed BIOS before it is written (block sizes must match).
+A .CMO is EFI compressed text: the C type definitions of eleven settings stores (Setup, Ai Tweaker, AMD CBS, AMD PBS, AMD Overclocking, USB, network, fans, monitoring, LEDs and the setup screen) followed by a hex dump of each store. BiosTuner reads the stores of the BIOS from the UEFI variables, applies the changes and writes them into the hex dumps of a profile text. The result is compressed with a port of the EfiCompress of EDK II (it gives back ASUS's files byte for byte) and read back before it is saved. A profile is only written if every block has the size of its store in the installed BIOS.
 
-Ai Tweaker keeps some settings as text with a number next to it (DRAM timings: "30" and 30, "Auto" and 0). Such a
-field is editable when this plain mapping holds in the starting values; both change together. Text fields in other
-units (voltages, BCLK) are shown and kept as they are.
+The profile text belongs to ASUS so this repository has no .CMO file. BiosTuner takes the text from a profile your own BIOS saved (Tool > ASUS User Profile > Save to USB): the profile you loaded, or else any fitting .CMO on the drive. Save one profile from the BIOS once and leave it on the drive.
 
-Each BIOS version has a settings catalogue: `catalog/<version>/catalog.json`: its UEFI variable, offset and size, options, range,
-default, menu page and the BIOS's own show/hide conditions. `tools/make-catalog.py` makes it from IFRExtractor-RS
-dumps of the BIOS image's setup modules; `tools/struct-fields-from-cmo.py` gives the field names. A catalogue file
-(`BiosTuner-cli catalogue export|make`) holds a catalogue with its profile template; the app imports it (Settings), and
-an imported catalogue for the installed BIOS is used instead of the built-in one. The steps for a new BIOS version
-are in [docs/new-bios-version.md](docs/new-bios-version.md). Reading needs
-administrator rights. The app writes nothing to the firmware; the CLI's `set` writes AMD Overclocking and Setup
-settings straight into NVRAM for tests.
+Ai Tweaker keeps some settings twice, as text and as a number next to it (the DRAM timings, e.g. the text 30 with the number 30 or Auto with 0). Such a field can be changed if the starting values show this plain mapping, in which case both change together. Text fields in other units (the voltages and BCLK) are shown and kept as they are.
 
-The CPU card shows Windows' performance counters (package and core power from the CPU's RAPL counters, clocks,
-load).
+## Settings catalogues
+
+BiosTuner knows the settings of a BIOS version from its catalogue (`catalog/<version>/catalog.json`): the UEFI variable of each setting, its offset and size, the options, range and default, the menu page and the conditions of the setup screen. The repository has the catalogues of BIOS 1805 and 1817. `tools/make-catalog-from-capsule.sh` makes one from ASUS's capsule using the IFR dumps of IFRExtractor-RS, and [docs/new-bios-version.md](docs/new-bios-version.md) has the steps I use for a new version. A catalogue file can also be imported in the app (Settings), in which case it is used instead of the built-in one for that version.
 
 ## Portable
 
-Everything the app keeps (settings with the chosen drive and the overview's cards, snapshots, saved profiles,
-imported catalogues, downloaded BIOS files, the WebView2 profile) is in `BiosTunerData` next to the exe. Snapshots can
-move to another folder (Settings).
+Everything the app keeps is in a `BiosTunerData` folder next to the program (settings, snapshots, saved profiles, imported catalogues, downloaded BIOS files and the WebView2 profile of the window), so copying the folder moves the app with its data. The snapshots can be moved to another folder in Settings.
+
+| File | What it is |
+|---|---|
+| `BiosTuner.exe` | the app |
+| `BiosTuner-cli.exe` | the same functions from the command line |
+| `WebView2Loader.dll` | loads the WebView2 runtime that comes with Windows 10 and 11 |
+
+## Command line
+
+```
+BiosTuner-cli info                    BIOS, board, catalogue and which stores can be read
+BiosTuner-cli list [TEXT] [--all]     settings whose name or menu has TEXT
+BiosTuner-cli get ID...               a setting with its value, options and place in the menus
+BiosTuner-cli values                  every setting's value as JSON
+BiosTuner-cli snapshot | snapshots | diff NAME
+BiosTuner-cli cmo show FILE           what a .CMO changes against the BIOS now
+BiosTuner-cli cmo write OUT.CMO [--from FILE.CMO | --from snapshot:NAME] [ID=VALUE]...
+BiosTuner-cli cmo template IN.CMO OUT.cmo
+BiosTuner-cli catalogue list | export | make | import | compare
+BiosTuner-cli firmware list | check VERSION | put VERSION DRIVE | status
+BiosTuner-cli drives | live
+BiosTuner-cli set ID=VALUE... [--dry-run]
+```
+
+`set` writes AMD Overclocking and Setup settings straight into NVRAM. I only use it for tests, the app itself never does this. `BiosTuner-cli` without arguments prints the full list.
 
 ## Building
 
-`build/Containerfile` has Rust with the MinGW target, Node and Chromium. Inside it, from the repository root:
+The Windows binaries are cross-compiled on Linux with MinGW (`x86_64-pc-windows-gnu`). `build/Containerfile` has everything needed (Rust, MinGW, Node and Chromium). From the root of the repository:
 
 ```
 cd ui && npm install && npm run build && cd ..
@@ -61,9 +67,8 @@ BIOSTUNER_TEST_CMO=/path/to/a-profile-your-bios-saved.CMO cargo test
 cargo build --release --target x86_64-pc-windows-gnu --workspace
 ```
 
-`node build/layout-test.mjs` checks the overview's card placement rules; `node build/ui-shots.js OUT` takes screenshots of the UI against a mocked backend (`build/ui-mock.js`) and fails on
-any error in the page. `python3 build/make-icon.py` draws the icon.
+The tests that need a profile read the file given in `BIOSTUNER_TEST_CMO` and are skipped without it. `node build/layout-test.mjs` checks the placement of the overview cards and `node build/ui-shots.js OUT` checks the UI in Chromium against a mocked backend (`build/ui-mock.js`), failing on any error in the page.
 
 ## Licence
 
-GPL-3.0-or-later (LICENSE).
+GPL-3.0-or-later, see LICENSE.
