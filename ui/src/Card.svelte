@@ -20,7 +20,7 @@
     <span class="hgap"></span>
     {#if c.open}<button class="link" onclick={c.open}>Open</button>{/if}
   </h3>
-  <button class="iconbtn cclose" title="Remove from the overview" aria-label="Remove {c.title} from the overview" onclick={onremove}><Icon name="x" size={10} /></button>
+  <button class="iconbtn cclose" title="Remove from the overview" aria-label="Remove {c.title} from the overview" onclick={onremove}><Icon name="x" size={8} /></button>
 
   <div class="cbody">
     {#if c.label !== undefined}
@@ -48,7 +48,7 @@
       {/if}
       {#if c.co}
         <!-- Curve Optimizer: one row of bars per CCD, from a zero line: orange above, blue below. -->
-        <div class="co" class:pend={c.co.pend}>
+        <div class="co" class:pend={c.co.pend} class:wide={c.co.wide}>
           {#each c.co.ccd as group, g}
             <div class="brow" style="--n:{group.length}">
               <span class="ccd">CCD{g}</span>
@@ -80,9 +80,9 @@
 <style>
   /* Size B. Title row on top; the body indented to the title text (icon + gap); the footer starts at the icon. */
   .card {
-    --pad-x: 14px; --pad-t: 12px; --title: 11px; --title-h: 18px; --icon: 13px; --icon-gap: 8px; --lbl: 11px;
-    --big: 20px; --big-lh: 26px; --unit: 12px; --row: 12px; --row-lh: 16px; --row-gap: 3px; --block: 10px;
-    --foot-h: 32px; --foot: 11.5px;
+    --pad-x: 12px; --pad-t: 9px; --title: 11px; --title-h: 18px; --icon: 13px; --icon-gap: 8px; --lbl: 11px;
+    --big: 20px; --big-lh: 24px; --unit: 12px; --row: 12px; --row-lh: 15px; --row-gap: 2px; --block: 8px;
+    --foot-h: 28px; --foot: 11.5px;
     position: relative; height: 100%; box-sizing: border-box; overflow: hidden; display: flex; flex-direction: column;
     padding: var(--pad-t) var(--pad-x) 0; background: var(--panel); border: 1px solid var(--line-2); border-radius: 8px; min-width: 0;
   }
@@ -97,7 +97,7 @@
   .grip { position: absolute; left: 1px; top: calc(var(--pad-t) + 3px); width: 12px; height: 12px; display: grid; place-items: center; color: var(--faint); cursor: grab; opacity: 0; transition: opacity 0.1s; touch-action: none; }
   .card:hover .grip { opacity: 1; }
   .grip:hover { color: var(--accent-2); }
-  .cclose { position: absolute; top: 0; right: 0; width: 16px; height: 14px; border-radius: 0 7px 0 4px; opacity: 0; transition: opacity 0.1s; z-index: 1; }
+  .cclose { position: absolute; top: 0; right: 0; width: 14px; height: 11px; border-radius: 0 7px 0 4px; opacity: 0; transition: opacity 0.1s; z-index: 1; }
   .card:hover .cclose, .cclose:focus-visible { opacity: 1; }
   .iconbtn { border: 0; background: transparent; color: var(--muted); display: grid; place-items: center; cursor: pointer; padding: 0; }
   .iconbtn:hover { background: var(--hover); color: var(--text); }
@@ -125,6 +125,10 @@
 
   /* Curve Optimizer: thin bars from a zero line, one row per CCD. */
   .co { display: flex; flex-direction: column; }
+  /* Two cells wide: the two CCD rows side by side. */
+  .co.wide { flex-direction: row; gap: 16px; }
+  .co.wide .brow { flex: 1; }
+  .co.wide .brow + .brow { margin-top: 0; }
   /* One row per CCD, its name in the first column (the body's indent stays the left edge). */
   .brow { display: grid; grid-template-columns: 30px repeat(var(--n), 1fr); gap: 2px; align-items: center; }
   .brow + .brow { margin-top: 6px; }
