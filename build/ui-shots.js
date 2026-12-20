@@ -43,50 +43,76 @@ const views = [
   }],
   ["05-memory-timings", async (p) => { await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('DDR and Infinity Fabric')"); await p.click(".subform:has-text('DDR Options')"); await p.click(".subform:has-text('DDR Timing Configuration')"); await p.click(".subform:has-text('DDR SPD Timing')"); await p.waitForSelector(".setting:has-text('Trfc1')"); }],
   ["06-search", async (p) => { await p.fill(".search input", "trfc"); await p.waitForSelector(".setting .path"); }],
-  ["07-apply-dialog", async (p) => {
+  ["07-save-dialog", async (p) => {
+    await p.waitForSelector(".seedchip:has-text('BIOS 1805')");
     await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('Precision Boost Overdrive')");
     const ppt = p.locator('input[aria-label="PPT Limit [mW]"]'); await ppt.fill("230000"); await ppt.press("Enter");
     await p.locator('select[aria-label="Precision Boost Overdrive Scalar"]').selectOption({ label: "8X" });
-    await p.click(".tbtn.write"); await p.waitForSelector(".dialog:has-text('Write 2 settings')");
+    await p.click(".tbtn.write:has-text('Save .CMO · 2')"); await p.waitForSelector(".dialog:has-text('Save as an ASUS profile')");
+    await p.waitForSelector(".dialog .btn.primary[disabled]");
+    await p.fill('input[aria-label="Profile name"]', "too long a name"); await p.waitForSelector(".dialog .btn.primary[disabled]");
+    await p.fill('input[aria-label="Profile name"]', "oc230"); await p.waitForSelector(".dialog .dlgpath:has-text('oc230.CMO')");
   }],
-  ["08-written", async (p) => {
+  ["08-saved", async (p) => {
     await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('Precision Boost Overdrive')");
     const ppt = p.locator('input[aria-label="PPT Limit [mW]"]'); await ppt.fill("230000"); await ppt.press("Enter");
-    await p.click(".tbtn.write"); await p.click(".dialog .btn.primary");
-    await p.waitForSelector(".result:has-text('1 setting written')");
-    const a = await p.evaluate(() => window.mockApplied);
-    if (!a || a.length !== 1 || a[0].value !== 230000) throw new Error("applied " + JSON.stringify(a));
+    await p.click(".tbtn.write"); await p.fill('input[aria-label="Profile name"]', "oc230"); await p.click(".dialog .btn.primary");
+    await p.waitForSelector(".result:has-text('oc230.CMO')");
+    const w = await p.evaluate(() => window.mockWritten);
+    if (!w || w.name !== "oc230" || w.edits.length !== 1 || w.edits[0].value !== 230000) throw new Error("written " + JSON.stringify(w));
+    if (await p.locator(".crow").count()) throw new Error("changes still listed after saving");
   }],
   ["09-boot-setup", async (p) => { await nav(p, "Boot"); await p.click(".subform:has-text('Boot Configuration')"); await p.waitForSelector(".setting:has-text('Bootup NumLock State')"); }],
-  ["10-ai-tweaker", async (p) => { await nav(p, "Ai Tweaker"); await p.waitForSelector(".banner.info"); }],
-  ["11-snapshots", async (p) => { await nav(p, "Snapshots"); await p.waitForSelector(".row"); await p.locator(".row", { hasText: "before applying" }).locator("text=Compare").click(); await p.waitForSelector(".diff .drow"); }],
-  ["12-profiles", async (p) => { await nav(p, "Profiles"); await p.waitForSelector(".row:has-text('oc200co')"); }],
-  ["13-settings", async (p) => { await nav(p, "Settings"); await p.waitForSelector(".row:has-text('CPU readings')"); if (await p.locator("text=ryzen-smu").count()) throw new Error("ryzen-smu still shown"); }],
+  ["10-ai-tweaker-timings", async (p) => {
+    // Ai Tweaker is editable now: a DRAM timing text field changes with its number partner.
+    await nav(p, "Ai Tweaker"); await p.waitForSelector(".subform");
+    await p.fill(".search input", "tcl"); await p.waitForSelector(".setting:has-text('Tcl')");
+    const tcl = p.locator('input[aria-label="Tcl"]').first(); await tcl.fill("32"); await tcl.press("Enter");
+    await p.waitForSelector(".crow:has-text('Tcl')");
+    await p.fill(".search input", "dram vdd voltage"); await p.waitForSelector(".setting:has-text('DRAM VDD Voltage')");
+    if (await p.locator('.setting:has-text("DRAM VDD Voltage") input:not([readonly])').count()) throw new Error("a voltage text field is editable");
+  }],
+  ["11-snapshots", async (p) => { await nav(p, "Snapshots"); await p.waitForSelector(".row"); await p.locator(".row", { hasText: "before the BIOS update" }).locator("text=Compare").click(); await p.waitForSelector(".diff .drow"); }],
+  ["12-profiles", async (p) => {
+    await nav(p, "Profiles"); await p.waitForSelector(".row:has-text('oc200co')");
+    await p.locator(".row", { hasText: "oc200co" }).locator("text=Start from it").click();
+    await p.waitForSelector(".seedchip:has-text('oc200co.CMO')");
+  }],
+  ["13-settings", async (p) => {
+    await nav(p, "Settings"); await p.waitForSelector(".row:has-text('CPU readings')"); if (await p.locator("text=ryzen-smu").count()) throw new Error("ryzen-smu still shown");
+    const sel = p.locator('select[aria-label="Drive for profiles and BIOS files"]');
+    if (await sel.inputValue() !== "F:") throw new Error("drive " + await sel.inputValue());
+    await sel.selectOption("C:"); await p.waitForSelector(".row .badc:has-text('C: is NTFS')");
+    if (await p.evaluate(() => window.mockDrive) !== "C:") throw new Error("drive choice not saved");
+    await sel.selectOption("F:");
+  }],
   ["14-narrow", async (p) => { await p.setViewportSize({ width: 1080, height: 680 }); await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('Precision Boost Overdrive')"); await p.waitForSelector(".setting"); }],
   ["15-changes-hidden", async (p) => {
     await p.click('.tbtn[aria-label="Hide the changes"]');
     if (await p.locator("aside.changes").count()) throw new Error("the changes panel is still shown");
     await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('Precision Boost Overdrive')");
     const ppt = p.locator('input[aria-label="PPT Limit [mW]"]'); await ppt.fill("230000"); await ppt.press("Enter");
-    await p.waitForSelector(".tbtn.write:not([disabled]):has-text('Write 1')");
+    await p.waitForSelector(".tbtn.write:not([disabled]):has-text('Save .CMO · 1')");
     await p.waitForSelector('.tbtn[aria-label="Show the changes"] .n');
     if (await p.evaluate(() => window.mockHidden) !== true) throw new Error("hidden state not saved");
   }],
   ["16-bios-update", async (p) => {
     await nav(p, "BIOS update"); await p.waitForSelector(".rel:has-text('1817')");
-    await p.waitForSelector(".kv:has-text('Update file goes to')"); await p.waitForSelector(".kv:has-text('UEFI OS, disk 1, partition 1')"); await p.waitForSelector(".banner.warn:has-text('disk 0, partition 1')"); await p.waitForSelector(".banner.info:has-text('BIOS 1805 is installed')");
+    await p.waitForSelector(".card:has-text('ROG-STRIX-X870-I-GAMING-WIFI-ASUS-1805.CAP')");
     await p.locator(".rel", { hasText: "1817" }).locator("text=Download and check").click();
     await p.waitForSelector(".checked:has-text('passed every check')");
-    await p.click("text=Prepare for EZ Flash…"); await p.waitForSelector(".dialog:has-text('Prepare BIOS 1817 for EZ Flash')");
-    await p.click(".dialog .btn.primary"); await p.waitForSelector(".card:has-text('Ready to flash')"); await p.waitForSelector(".steps:has-text('ROG-STRIX-X870-I-GAMING-WIFI-ASUS-1817.CAP')"); await p.waitForSelector(".steps:has-text('ASUS EZ Flash 3 Utility')"); await p.waitForSelector("button:has-text('Restart into the BIOS')");
-    if (await p.locator(".banner.warn").count()) throw new Error("the old capsule warning stays after staging");
+    await p.click("text=Put on F:…"); await p.waitForSelector(".dialog");
+    await p.click(".dialog .btn.primary"); await p.waitForSelector(".banner.info:has-text('ROG-STRIX-X870-I-GAMING-WIFI-ASUS-1817.CAP')");
+    await p.waitForSelector(".card:has-text('ROG-STRIX-X870-I-GAMING-WIFI-ASUS-1817.CAP')"); await p.waitForSelector(".steps:has-text('ASUS EZ Flash 3 Utility')"); await p.waitForSelector("button:has-text('Restart into the BIOS')");
   }],
-  ["17-open-cmo", async (p) => {
-    await nav(p, "Profiles"); await p.click("text=Open an ASUS profile (.CMO)…");
-    await p.waitForSelector(".dialog:has-text('ASUS profile oc200co.CMO')");
-    await p.screenshot({ path: path.join(out, "17-open-cmo-dialog.png") });
-    await p.click(".dialog .btn.primary:has-text('Add 16 to the changes')");
-    const n = await p.locator(".crow").count(); if (n !== 16) throw new Error(`expected 16 changes, got ${n}`);
+  ["17-start-from-cmo", async (p) => {
+    await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('Precision Boost Overdrive')");
+    const ppt = p.locator('input[aria-label="PPT Limit [mW]"]'); await ppt.fill("230000"); await ppt.press("Enter");
+    await p.click(".seedchip"); await p.waitForSelector(".dialog:has-text('Start from')");
+    await p.click(".choice:has-text('An ASUS profile')"); await p.waitForSelector(".dialog:has-text('Discard 1 change')");
+    await p.screenshot({ path: path.join(out, "17-start-from-cmo-discard.png") });
+    await p.click(".dialog .btn.danger"); await p.waitForSelector(".seedchip:has-text('oc200co.CMO')");
+    if (await p.locator(".crow").count()) throw new Error("changes kept after a new starting point");
   }],
   ["18-copy-ai-tweaker", async (p) => {
     await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('Precision Boost Overdrive')"); await p.click(".subform:has(.t:text-is('Curve Optimizer'))");
@@ -111,7 +137,7 @@ const views = [
     await p.waitForSelector(".card");
     const cards = ".grid > .card, .grid > .card .big, .grid > .card .kv > span, .grid > .card .note";
     const before = await rects(".grid > .card");
-    await p.waitForSelector(".card:has-text('before applying changes')");
+    await p.waitForSelector(".card:has-text('before the BIOS update')");
     same("overview cards after loading", before, await rects(".grid > .card"));
     const live0 = await rects(cards);
     const samples = [
@@ -152,9 +178,9 @@ const views = [
     // BIOS update: the two cards keep their size while the status loads, and release rows on hover.
     await nav(p, "BIOS update");
     await p.waitForSelector(".top .card");
-    const top0 = await rects(".top .card, .top .kv > span");
-    await p.waitForSelector(".kv:has-text('UEFI OS')");
-    same("BIOS update cards after the status arrived", top0, await rects(".top .card, .top .kv > span"));
+    const top0 = await rects(".top .card");
+    await p.waitForSelector(".card:has-text('1805.CAP')");
+    same("BIOS update cards after the status arrived", top0, await rects(".top .card"));
     await p.waitForSelector(".rel");
     const rel = await rects(".rel");
     for (const r of await p.$$(".rel")) { await r.hover(); same("release rows while hovering", rel, await rects(".rel")); }

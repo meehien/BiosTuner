@@ -4,8 +4,6 @@ use std::path::Path;
 
 use biostuner_core::catalog::Catalog;
 use biostuner_core::cmo;
-use biostuner_core::nvram::FileNvram;
-use biostuner_core::state::State;
 
 fn fixtures() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
@@ -27,28 +25,88 @@ fn decompress_and_parse() {
     assert_eq!(c.structs["SETUP_DATA"].len(), 344);
 }
 
+fn oc200co() -> (Vec<u8>, cmo::Cmo) {
+    let raw = std::fs::read(fixtures().join("oc200co.CMO")).unwrap();
+    let c = cmo::parse(&raw).unwrap();
+    (raw, c)
+}
+
+/// Writing oc200co's own stores on oc200co's own text gives ASUS's file back byte for byte.
 #[test]
-fn profile_matches_this_pc() {
-    // This PC's settings were oc200co when the fixtures were dumped: AMD Overclocking is identical, the Setup store
-    // differs only in the profile's own bookkeeping, so the plan has no change for the writable stores except the
-    // Curve Optimizer values translated from Ai Tweaker.
+fn render_reproduces_asus_file() {
     let cat = Catalog::builtin();
-    let now = State::read(&cat, &FileNvram(fixtures()));
-    let c = cmo::parse(&std::fs::read(fixtures().join("oc200co.CMO")).unwrap()).unwrap();
-    let target = c.state(&cat);
-    assert_eq!(target.stores["AodSetupRpl"].data, now.stores["AodSetupRpl"].data);
-    let plan = cmo::plan(&cat, &now, &target);
-    let untranslated: Vec<_> = plan.changes.iter().filter(|c| !plan.translated.contains(&c.id)).collect();
-    assert!(untranslated.is_empty(), "{untranslated:?}");
-    // Ai Tweaker holds Per Core with per-core values; translated into AMD Overclocking: mode 2 and the 16 cores.
-    let mode = cat.items.iter().find(|i| i.store.as_deref() == Some("AodSetupRpl") && i.prompt == "Curve Optimizer").unwrap();
-    assert!(plan.changes.iter().any(|c| c.id == mode.id && c.value == 2), "{:?}", plan.changes);
-    let mag = |k: usize| plan.changes.iter().find(|c| c.id == format!("aod/percore-magnitude-{k}")).map(|c| c.value);
-    let sign = |k: usize| plan.changes.iter().find(|c| c.id == format!("aod/percore-sign-{k}")).map(|c| c.value);
-    // oc200co: cores 0-3 and 10 -30, core 12 -5, core 13 0 (AMD Overclocking holds sign 1, magnitude 0 now).
-    assert_eq!(mag(0), Some(30));
-    assert_eq!(mag(12), Some(5));
-    assert_eq!(mag(13), None);
-    assert_eq!(sign(0), None);
-    assert!(plan.locked.is_empty() || plan.locked.len() < 50, "{}", plan.locked.len());
+    let (raw, c) = oc200co();
+    let out = cmo::render(&cat, &c.text, &c.state(&cat)).unwrap();
+    assert_eq!(out, raw);
+}
+
+/// The built-in 1805 template holds no settings; written on it, oc200co's stores read back unchanged.
+#[test]
+fn render_on_builtin_template() {
+    let cat = Catalog::builtin();
+    let (_, c) = oc200co();
+    let t = cmo::builtin_template("1805").expect("1805 template");
+    let empty = cmo::parse(biostuner_core::catalog::profile_template("1805").unwrap()).unwrap();
+    assert!(empty.structs.values().all(|b| b.iter().all(|x| *x == 0)), "the template keeps settings");
+    let state = c.state(&cat);
+    assert!(cmo::template_fits(&cat, &t, &state));
+    let back = cmo::parse(&cmo::render(&cat, &t, &state).unwrap()).unwrap();
+    assert_eq!(back.structs, c.structs);
+    assert!(cmo::builtin_template("1817").is_none());
+}
+
+/// Edits: a number (Ai Tweaker core 13 magnitude), a text field with its number partner (Ai Tweaker Tcl), and the
+/// refusals (a value the setting does not take, a setting outside the profile, a text field without a partner).
+#[test]
+fn edits() {
+    let cat = Catalog::builtin();
+    let (_, c) = oc200co();
+    let seed = c.state(&cat);
+    let e = |id: &str, v: Option<u64>, t: Option<&str>| cmo::Edit { id: id.into(), value: v, text: t.map(Into::into) };
+    let core13 = cat.item("setup/0xE2").unwrap();
+    assert_eq!(seed.value(core13), Some(0));
+    let s = cmo::edit(&cat, &seed, &[e("setup/0xE2", Some(5), None)]).unwrap();
+    assert_eq!(s.value(core13), Some(5));
+    let diff: Vec<usize> = (0..seed.stores["VARSTORE_OCMR_SETTINGS_NAME"].data.len())
+        .filter(|k| seed.stores["VARSTORE_OCMR_SETTINGS_NAME"].data[*k] != s.stores["VARSTORE_OCMR_SETTINGS_NAME"].data[*k])
+        .collect();
+    assert_eq!(diff, vec![core13.offset.unwrap() as usize]);
+    let back = cmo::parse(&cmo::render(&cat, &c.text, &s).unwrap()).unwrap().state(&cat);
+    assert_eq!(back.value(core13), Some(5));
+    // Tcl: text "30" and number 30 in oc200co; to 32, then Auto (0).
+    let (tcl_text, tcl_num) = (cat.item("setup/0x300E").unwrap(), cat.item("setup/0x1B6").unwrap());
+    assert_eq!((seed.text(tcl_text).as_deref(), seed.value(tcl_num)), (Some("30"), Some(30)));
+    let s = cmo::edit(&cat, &seed, &[e("setup/0x300E", None, Some("32"))]).unwrap();
+    assert_eq!((s.text(tcl_text).as_deref(), s.value(tcl_num)), (Some("32"), Some(32)));
+    let s = cmo::edit(&cat, &seed, &[e("setup/0x300E", None, Some("auto"))]).unwrap();
+    assert_eq!((s.text(tcl_text).as_deref(), s.value(tcl_num)), (Some("Auto"), Some(0)));
+    // Refusals.
+    let err = |r: anyhow::Result<biostuner_core::state::State>| format!("{:#}", r.err().expect("refused"));
+    assert!(err(cmo::edit(&cat, &seed, &[e("setup/0xE2", Some(1000), None)])).contains("not a value"));
+    assert!(err(cmo::edit(&cat, &seed, &[e("setup/0x9", Some(1), None)])).contains("not part of a profile"));
+    assert!(err(cmo::edit(&cat, &seed, &[e("setup/0x2F7B", None, Some("1.35"))])).contains("BIOS screen only"));
+    assert!(err(cmo::edit(&cat, &seed, &[e("setup/0x300E", None, Some("x"))])).contains("neither Auto"));
+}
+
+/// Compressing a decompressed ASUS .CMO gives ASUS's file back byte for byte (EFI compression, edk2 algorithm).
+#[test]
+fn efi_compress_reproduces_asus_file() {
+    let raw = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/oc200co.CMO")).unwrap();
+    let text = biostuner_core::efi_decompress::decompress(&raw).unwrap();
+    let again = biostuner_core::efi_compress::compress(&text);
+    assert_eq!(again.len(), raw.len(), "compressed size");
+    let first = again.iter().zip(&raw).position(|(a, b)| a != b);
+    assert!(first.is_none(), "first difference at byte {first:?}");
+    assert_eq!(biostuner_core::efi_decompress::decompress(&again).unwrap(), text);
+}
+
+#[test]
+fn differences_include_text_fields() {
+    let cat = Catalog::builtin();
+    let (_, c) = oc200co();
+    let seed = c.state(&cat);
+    let e = |id: &str, t: &str| cmo::Edit { id: id.into(), value: None, text: Some(t.into()) };
+    let s = cmo::edit(&cat, &seed, &[e("setup/0x300E", "32")]).unwrap();
+    let d = cmo::differences(&cat, &seed, &s);
+    assert!(d.iter().any(|d| d.id == "setup/0x300E" && d.from == "30" && d.to == "32"), "{d:?}");
 }
