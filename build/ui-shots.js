@@ -44,11 +44,11 @@ const views = [
   ["05-memory-timings", async (p) => { await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('DDR and Infinity Fabric')"); await p.click(".subform:has-text('DDR Options')"); await p.click(".subform:has-text('DDR Timing Configuration')"); await p.click(".subform:has-text('DDR SPD Timing')"); await p.waitForSelector(".setting:has-text('Trfc1')"); }],
   ["06-search", async (p) => { await p.fill(".search input", "trfc"); await p.waitForSelector(".setting .path"); }],
   ["07-save-dialog", async (p) => {
-    await p.waitForSelector(".seedchip:has-text('BIOS 1805')");
+    await p.waitForSelector(".seedchip[aria-label='Load (now: BIOS 1805)']");
     await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('Precision Boost Overdrive')");
     const ppt = p.locator('input[aria-label="PPT Limit [mW]"]'); await ppt.fill("230000"); await ppt.press("Enter");
     await p.locator('select[aria-label="Precision Boost Overdrive Scalar"]').selectOption({ label: "8X" });
-    await p.click(".tbtn.write:has-text('Save .CMO · 2')"); await p.waitForSelector(".dialog:has-text('Save as an ASUS profile')");
+    await p.click(".tbtn.write:has-text('Save · 2')"); await p.waitForSelector(".dialog:has-text('Save as an ASUS profile')");
     await p.waitForSelector(".dialog .btn.primary[disabled]");
     await p.fill('input[aria-label="Profile name"]', "too long a name"); await p.waitForSelector(".dialog .btn.primary[disabled]");
     await p.fill('input[aria-label="Profile name"]', "oc230"); await p.waitForSelector(".dialog .dlgpath:has-text('oc230.CMO')");
@@ -79,7 +79,7 @@ const views = [
     await p.click("button:has-text('Read again')"); await p.waitForSelector("button:has-text('Read again'):not([disabled])");
     if (await p.evaluate(() => window.mockCalls.profiles) !== before + 1) throw new Error("Read again did not read the profiles");
     await p.locator(".row", { hasText: "oc200co" }).locator("text=Start from it").click();
-    await p.waitForSelector(".seedchip:has-text('oc200co.CMO')");
+    await p.waitForSelector(".seedchip[aria-label='Load (now: oc200co.CMO)']");
   }],
   ["13-settings", async (p) => {
     await nav(p, "Settings"); await p.waitForSelector(".row:has-text('Drive for profiles')"); if (await p.locator("text=CPU readings").count()) throw new Error("boilerplate row still shown");
@@ -95,7 +95,7 @@ const views = [
     if (await p.locator("aside.changes").count()) throw new Error("the changes panel is still shown");
     await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('Precision Boost Overdrive')");
     const ppt = p.locator('input[aria-label="PPT Limit [mW]"]'); await ppt.fill("230000"); await ppt.press("Enter");
-    await p.waitForSelector(".tbtn.write:not([disabled]):has-text('Save .CMO · 1')");
+    await p.waitForSelector(".tbtn.write:not([disabled]):has-text('Save · 1')");
     await p.waitForSelector('.tbtn[aria-label="Show the changes"] .n');
     if (await p.evaluate(() => window.mockHidden) !== true) throw new Error("hidden state not saved");
   }],
@@ -114,7 +114,7 @@ const views = [
     await p.click(".seedchip"); await p.waitForSelector(".dialog:has-text('Start from')");
     await p.click(".choice:has-text('An ASUS profile')"); await p.waitForSelector(".dialog:has-text('Discard 1 change')");
     await p.screenshot({ path: path.join(out, "17-start-from-cmo-discard.png") });
-    await p.click(".dialog .btn.danger"); await p.waitForSelector(".seedchip:has-text('oc200co.CMO')");
+    await p.click(".dialog .btn.danger"); await p.waitForSelector(".seedchip[aria-label='Load (now: oc200co.CMO)']");
     if (await p.locator(".crow").count()) throw new Error("changes kept after a new starting point");
   }],
   ["18-copy-ai-tweaker", async (p) => {
@@ -230,6 +230,14 @@ const views = [
     await p.click(".guide .gclose");
     if (await p.locator(".guide").count()) throw new Error("guide still shown");
     if (await p.evaluate(() => window.mockGuideHidden) !== true) throw new Error("not saved");
+  }],
+  ["29-title-bar", async (p) => {
+    for (const width of [1080, 1360, 1920]) {
+      await p.setViewportSize({ width, height: 800 });
+      const [l, s, r] = [await p.locator(".titlebar .app").boundingBox(), await p.locator(".titlebar .search").boundingBox(), await p.locator(".titlebar .seedchip").boundingBox()];
+      if (s.x - (l.x + l.width) < 11.5 || r.x - (s.x + s.width) < 11.5) throw new Error(`${width}: search ${s.x}-${s.x + s.width}, title ends ${l.x + l.width}, Load starts ${r.x}`);
+    }
+    if ((await p.locator(".tbtn.write").innerText()).trim() !== "Save") throw new Error("Save label");
   }],
   ["27-card-grid", async (p) => {
     // The card layout's promises, at three and at two columns, with a pinned page: every card the same height, cards

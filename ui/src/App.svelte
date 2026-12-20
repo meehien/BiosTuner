@@ -651,9 +651,9 @@
       </label>
     </div>
     <div class="right">
-      <button class="tbtn seedchip" onclick={() => (dialog = { kind: "seed" })} title="Source of the values shown and saved."><Icon name="file" size={14} /><span class="seedlabel">{seed?.label ?? "…"}</span></button>
+      <button class="tbtn seedchip" onclick={() => (dialog = { kind: "seed" })} title="Load the values from the BIOS, a .CMO or a snapshot. Now: {seed?.label ?? '…'}" aria-label="Load (now: {seed?.label ?? '…'})"><Icon name="file" size={14} />Load</button>
       <button class="tbtn write" disabled={!seed || !!busy || !!info?.nvram_error} onclick={openSave} title="Writes all settings with the changes to {info?.drive ?? 'the drive'}\NAME.CMO.">
-        <Icon name="check" size={14} />{busy || (pendingList.length ? `Save .CMO · ${pendingList.length}` : "Save .CMO")}
+        <Icon name="check" size={14} />{busy || (pendingList.length ? `Save · ${pendingList.length}` : "Save")}
       </button>
       <button class="tbtn" class:on={!changesHidden} aria-label={changesHidden ? "Show the changes" : "Hide the changes"} title={changesHidden ? "Show the changes" : "Hide the changes"} onclick={toggleChanges}>
         <Icon name="panel" size={16} />{#if changesHidden && pendingList.length}<b class="n">{pendingList.length}</b>{/if}
@@ -738,9 +738,9 @@
           {/if}
           {#if !guideHidden}
             <section class="guide" aria-label="How BiosTuner works">
-              <div class="gstep"><span class="gn">1</span><div><b>Source</b><span><button class="link" onclick={() => (dialog = { kind: "seed" })}>{seed?.label ?? "…"}</button></span></div></div>
+              <div class="gstep"><span class="gn">1</span><div><b>Load</b><span><button class="link" onclick={() => (dialog = { kind: "seed" })}>{seed?.label ?? "…"}</button></span></div></div>
               <div class="gstep"><span class="gn">2</span><div><b>Change</b><span>menus or Ctrl F</span></div></div>
-              <div class="gstep"><span class="gn">3</span><div><b>Save .CMO</b><span>to {info?.drive ?? "the drive"}</span></div></div>
+              <div class="gstep"><span class="gn">3</span><div><b>Save</b><span>a .CMO to {info?.drive ?? "the drive"}</span></div></div>
               <div class="gstep"><span class="gn">4</span><div><b>BIOS</b><span>Tool › ASUS User Profile › Load from USB</span></div></div>
               <button class="iconbtn cclose gclose" title="Hide (Settings brings it back)" aria-label="Hide the guide" onclick={() => setGuide(true)}><Icon name="x" size={12} /></button>
             </section>
@@ -919,7 +919,7 @@
       {#if pendingList.length}
         <div class="cfoot">
           <button class="btn ghost grow" onclick={() => { pending = {}; saved = null; }}>Discard all</button>
-          <button class="btn ghost grow" onclick={openSave}>Save .CMO…</button>
+          <button class="btn ghost grow" onclick={openSave}>Save…</button>
         </div>
       {/if}
     </aside>
@@ -999,7 +999,8 @@
 
 <style>
   .frame { height: 100%; display: flex; flex-direction: column; }
-  .titlebar { height: 32px; flex: none; display: grid; grid-template-columns: 1fr minmax(0, 520px) 1fr; align-items: center; background: var(--title); border-bottom: 1px solid var(--line); }
+  /* The side columns are never narrower than their buttons; the search takes what is left (up to 520 px), 12 px from both. */
+  .titlebar { height: 32px; flex: none; display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(160px, 520px) minmax(max-content, 1fr); column-gap: 12px; align-items: center; background: var(--title); border-bottom: 1px solid var(--line); }
   .titlebar .app { display: flex; align-items: center; gap: 8px; padding: 0 10px; color: var(--strong); font-size: 12px; white-space: nowrap; }
   .center { display: flex; justify-content: center; min-width: 0; }
   .search { display: flex; align-items: center; gap: 6px; width: 100%; height: 24px; padding: 0 6px 0 8px; border: 1px solid var(--line-2); border-radius: 6px; background: #222; color: var(--muted); }
@@ -1013,7 +1014,7 @@
   .tbtn { height: 24px; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; position: relative; }
   .tbtn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
   .tbtn.on { color: var(--text); }
-  .tbtn.write { background: var(--accent); color: #fff; padding: 0 12px; margin-right: 4px; min-width: 128px; justify-content: center; }
+  .tbtn.write { background: var(--accent); color: #fff; padding: 0 12px; margin-right: 4px; min-width: 84px; justify-content: center; }
   .tbtn.seedchip { border: 1px solid var(--line-2); color: var(--text); max-width: 220px; }
   .seedlabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tbtn.write:hover:not(:disabled) { background: var(--accent-2); color: #fff; }
