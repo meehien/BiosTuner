@@ -25,15 +25,17 @@
   let filter = $state("all");          // all | changed | pending
   let expanded = $state({ "aod/0x100": true });
   let busy = $state("");
-  let report = $state(null);
-  let dialog = $state(null);           // {kind: "apply"|"profile"|"restart"|"error", ...}
+  let saved = $state(null);             // the last .CMO written: {path, copy, size, template, differs_from_bios}
+  let dialog = $state(null);           // {kind: "save"|"seed"|"discard"|"restart"|"delsnap"|"error", ...}
   let snaps = $state(null);            // null until read: the cards keep their layout with placeholders
   let profiles = $state(null);
   let snapDiff = $state({});           // snapshot name -> [[id, then, now]]
-  let profileName = $state("");
-  let profileNote = $state("");
+  let seed = $state(null);             // where the values come from: {kind, label, path, read_at, board, board_matches, differs_from_bios}
+  let textEditable = $state(new Set()); // ASUS text fields that can be changed (they have a number partner)
+  let saveName = $state("");
+  let saveReplace = $state(false);
+  let drivesList = $state(null);
   let changesHidden = $state(false);
-  let cmo = $state(null);              // an opened .CMO: {path, file, board, board_matches, plan, name}
   let searchEl = $state(null);
 
   // ---- catalogue indexes
@@ -100,15 +102,13 @@
       { form: "aod/0x100", label: "AMD Overclocking", icon: "chip" },
     ] },
     { title: "BIOS setup", entries: [
+      { form: "setup/0x2714", label: "Ai Tweaker", icon: "sliders" },
       { form: "setup/0x2715", label: "Advanced", icon: "advanced" },
+      { form: "cbs/0x7000", label: "AMD CBS", icon: "layers" },
+      { form: "pbs/0xB", label: "AMD PBS", icon: "layers" },
       { form: "setup/0x2718", label: "Boot", icon: "boot" },
       { form: "setup/0x2716", label: "Monitor", icon: "monitor" },
       { form: "setup/0x2719", label: "Tool", icon: "tool" },
-    ] },
-    { title: "Read only", note: "change these in the BIOS setup", entries: [
-      { form: "setup/0x2714", label: "Ai Tweaker", icon: "sliders", ro: true },
-      { form: "cbs/0x7000", label: "AMD CBS", icon: "layers", ro: true },
-      { form: "pbs/0xB", label: "AMD PBS", icon: "layers", ro: true },
     ] },
     { title: "Manage", entries: [
       { kind: "firmware", label: "BIOS update", icon: "download" },
@@ -126,6 +126,7 @@
     }
     if (v.kind === "snapshots") loadSnaps();
     if (v.kind === "profiles") loadProfiles();
+    if (v.kind === "settings") loadDrives();
     document.querySelector("main")?.scrollTo(0, 0);
   }
   const isOn = (e) => (e.kind ? view.kind === e.kind : view.kind === "form" && crumbs(view.form)[0] === e.form);
@@ -137,15 +138,43 @@
       info = i;
       changesHidden = !!i.changes_hidden;
       cat = JSON.parse(c);
-      values = await invoke("values");
+      applySeed(await invoke("values"));
       loadError = "";
     } catch (e) {
       loadError = String(e);
     }
   }
-  async function reloadValues() {
-    try { values = await invoke("values"); } catch (e) { loadError = String(e); }
+  // The starting point: what the values shown (and saved) come from.
+  function applySeed(r) {
+    values = r.values;
+    seed = r.seed;
+    textEditable = new Set(r.text_editable);
+    pending = {};
+    saved = null;
   }
+  async function useSeed(cmd, args) {
+    try { applySeed(await invoke(cmd, args)); dialog = null; } catch (e) { dialog = { kind: "error", title: "Could not read it", text: String(e) }; }
+  }
+  function startFrom(cmd, args) {
+    if (pendingList.length) dialog = { kind: "discard", cmd, args };
+    else useSeed(cmd, args);
+  }
+  async function openCmo() {
+    let path;
+    try { path = await openFile({ title: "Start from an ASUS profile", defaultPath: info?.drive ? `${info.drive}\\` : undefined, filters: [{ name: "ASUS BIOS profile", extensions: ["CMO", "cmo"] }] }); }
+    catch (e) { dialog = { kind: "error", text: String(e) }; return; }
+    if (path) startFrom("seed_cmo", { path });
+  }
+  async function loadDrives() { try { drivesList = await invoke("drives"); } catch (e) { drivesList = []; } }
+  async function chooseDrive(d) {
+    await invoke("set_drive", { drive: d || null });
+    info = { ...info, drive: d || null };
+    loadProfiles();
+  }
+  // A setting can be saved in a profile when its store is one of the profile's stores; an ASUS text field also needs
+  // its number partner (then both change together).
+  const profileStores = $derived(new Set(info?.profile_stores ?? []));
+  const editable = (it) => profileStores.has(it.store) && it.kind !== "password" && (it.kind !== "string" || textEditable.has(it.id));
   const okLive = (l) => l && !l.note && l.samples > 0;
   const liveOk = $derived(okLive(live));
   const lastSnap = $derived(snaps?.[0]);
@@ -184,45 +213,39 @@
       const o = byId[k];
       if (k !== id && o.store === item.store && o.offset === item.offset) delete p[k];
     }
-    if (v === undefined || v === values.numbers[id]) delete p[id];
+    const now = typeof v === "string" ? values.texts[id] : values.numbers[id];
+    if (v === undefined || v === now) delete p[id];
     else p[id] = v;
     pending = p;
-    report = null;
+    saved = null;
   }
-  const pendingList = $derived(Object.entries(pending).map(([id, v]) => ({ item: byId[id], to: v, from: values.numbers[id] })).filter((x) => x.item));
+  const pendingList = $derived(Object.entries(pending).map(([id, v]) => ({ item: byId[id], to: v, from: typeof v === "string" ? values.texts[id] : values.numbers[id] })).filter((x) => x.item));
 
-  async function doApply() {
-    dialog = null;
-    busy = "Writing settings…";
+  function openSave() {
+    if (!info?.drive) {
+      dialog = { kind: "error", title: "Choose a drive first", text: "Settings › Drive for profiles and BIOS files: the FAT32 USB drive the BIOS reads in Tool › ASUS User Profile and in EZ Flash." };
+      return;
+    }
+    saveName = seed?.kind === "cmo" ? seed.label.replace(/\.cmo$/i, "").slice(0, 14) : "";
+    saveReplace = false;
+    dialog = { kind: "save" };
+  }
+  const nameOk = $derived(/^[A-Za-z0-9_-]{1,14}$/.test(saveName.trim()));
+  async function doSave() {
+    const edits = pendingList.map((p) => (typeof p.to === "string" ? { id: p.item.id, text: p.to } : { id: p.item.id, value: p.to }));
+    busy = "Writing…";
     try {
-      const changes = pendingList.map((p) => ({ id: p.item.id, value: p.to }));
-      report = await invoke("apply_changes", { changes });
+      const w = await invoke("write_cmo", { name: saveName.trim(), edits, replace: saveReplace });
+      // The saved file is the new starting point: the changes are in it now.
+      applySeed(await invoke("seed_cmo", { path: w.path }));
+      saved = w;
+      dialog = null;
       changesHidden = false;
-      const ok = new Set(report.outcomes.filter((o) => o.ok).map((o) => o.id));
-      pending = Object.fromEntries(Object.entries(pending).filter(([id]) => !ok.has(id)));
-      await reloadValues();
+      loadProfiles();
     } catch (e) {
-      report = { error: String(e), outcomes: [] };
+      dialog = { kind: "error", title: "The profile was not written", text: String(e) };
     }
     busy = "";
-  }
-  async function toPending(cmd, args, what) {
-    try {
-      const changes = await invoke(cmd, args);
-      const p = { ...pending };
-      for (const c of changes) p[c.id] = c.value;
-      pending = p;
-      report = null;
-      if (!changes.length) dialog = { kind: "error", title: "Nothing to change", text: `The current settings already match ${what}.` };
-    } catch (e) { dialog = { kind: "error", text: String(e) }; }
-  }
-  async function saveProfile() {
-    try {
-      await invoke("profile_save", { name: profileName, note: profileNote, changes: pendingList.map((p) => ({ id: p.item.id, value: p.to })) });
-      dialog = null;
-      profileName = profileNote = "";
-      loadProfiles();
-    } catch (e) { dialog = { kind: "error", text: String(e) }; }
   }
   // Puts Ai Tweaker's stored Curve Optimizer (what applies while AMD Overclocking's is Disable) into AMD
   // Overclocking's per-core values, so the one menu holds it.
@@ -243,29 +266,6 @@
   function toggleChanges() {
     changesHidden = !changesHidden;
     invoke("set_changes_hidden", { hidden: changesHidden }).catch(() => {});
-  }
-  function fileStem(f) { return f.replace(/\.cmo$/i, ""); }
-  async function openCmo() {
-    let path;
-    try { path = await openFile({ title: "Open an ASUS profile", filters: [{ name: "ASUS BIOS profile", extensions: ["CMO", "cmo"] }] }); } catch (e) { dialog = { kind: "error", text: String(e) }; return; }
-    if (!path) return;
-    try {
-      const r = await invoke("cmo_open", { path });
-      cmo = { ...r, path, name: fileStem(r.file) };
-      dialog = { kind: "cmo" };
-    } catch (e) { dialog = { kind: "error", title: "Not a profile BiosTuner can read", text: String(e) }; }
-  }
-  function cmoToChanges() {
-    const p = { ...pending };
-    for (const c of cmo.plan.changes) p[c.id] = c.value;
-    pending = p;
-    report = null;
-    dialog = null;
-    if (changesHidden) toggleChanges();
-  }
-  async function cmoSave() {
-    try { await invoke("cmo_to_profile", { path: cmo.path, name: cmo.name.trim() }); dialog = null; loadProfiles(); go({ kind: "profiles" }); }
-    catch (e) { dialog = { kind: "error", text: String(e) }; }
   }
   async function takeSnap() {
     try { await invoke("snapshot_take", { reason: "taken by hand" }); loadSnaps(); } catch (e) { dialog = { kind: "error", text: String(e) }; }
@@ -310,14 +310,13 @@
     if (!cat || q.length < 2) return [];
     return cat.items
       .filter((i) => (showHidden || !vis(i).hidden) && (i.prompt.toLowerCase().includes(q) || (i.help ?? "").toLowerCase().includes(q)))
-      .sort((a, b) => (a.route === "readonly") - (b.route === "readonly") || a.prompt.toLowerCase().indexOf(q) - b.prompt.toLowerCase().indexOf(q))
+      .sort((a, b) => !editable(a) - !editable(b) || a.prompt.toLowerCase().indexOf(q) - b.prompt.toLowerCase().indexOf(q))
       .slice(0, 200);
   });
 
   function rowsOf(fid) {
     return shownItems(fid).filter((i) => filter === "all" || (filter === "pending" ? i.id in pending : i.default != null && getv(i.id) !== undefined && getv(i.id) !== i.default));
   }
-  const writableRoutes = $derived(info ? [["AMD Overclocking", "direct", !info.nvram_error], ["Setup options", "ASUS WMI", !info.nvram_error]] : []);
   function biosDate(d) {
     const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(d ?? "");
     return m ? new Date(Number(m[3]), Number(m[1]) - 1, Number(m[2])).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : d ?? "";
@@ -338,8 +337,9 @@
       </label>
     </div>
     <div class="right">
-      <button class="tbtn write" disabled={!pendingList.length || !!busy || !info?.bios_matches || !!info?.nvram_error} onclick={() => (dialog = { kind: "apply" })} title={info && !info.bios_matches ? "No settings catalogue for this BIOS" : "Write the changes into the BIOS settings"}>
-        <Icon name="check" size={14} />{busy || (pendingList.length ? `Write ${pendingList.length}` : "Write")}
+      <button class="tbtn seedchip" onclick={() => (dialog = { kind: "seed" })} title="Where the values shown and saved come from"><Icon name="file" size={14} /><span class="seedlabel">{seed?.label ?? "…"}</span></button>
+      <button class="tbtn write" disabled={!seed || !!busy || !!info?.nvram_error} onclick={openSave} title="Save every setting, with the changes, as an ASUS profile (.CMO) on the chosen drive">
+        <Icon name="check" size={14} />{busy || (pendingList.length ? `Save .CMO · ${pendingList.length}` : "Save .CMO")}
       </button>
       <button class="tbtn" class:on={!changesHidden} aria-label={changesHidden ? "Show the changes" : "Hide the changes"} title={changesHidden ? "Show the changes" : "Hide the changes"} onclick={toggleChanges}>
         <Icon name="panel" size={16} />{#if changesHidden && pendingList.length}<b class="n">{pendingList.length}</b>{/if}
@@ -406,7 +406,7 @@
           {#if results.length}
             <div class="list">
               {#each results as it (it.id)}
-                <Setting item={it} value={values.numbers[it.id]} pending={pending[it.id]} get={getv} greyed={vis(it).greyed} onchange={setPending} query={query.trim()} path={pathText(it)} onpath={() => go({ kind: "form", form: it.form })} />
+                <Setting item={it} value={it.kind === "string" ? values.texts[it.id] : values.numbers[it.id]} pending={pending[it.id]} get={getv} greyed={vis(it).greyed} locked={!editable(it)} onchange={setPending} query={query.trim()} path={pathText(it)} onpath={() => go({ kind: "form", form: it.form })} />
               {/each}
             </div>
           {:else}<div class="emptybox">No setting matches.</div>{/if}
@@ -417,7 +417,7 @@
           <div class="pagehead"><div><h1>Overview</h1><div class="sub">{info?.system?.vendor} {info?.system?.board}</div></div>
 </div>
           {#if info && !info.bios_matches}
-            <div class="banner warn"><Icon name="warn" /><div><b>The installed BIOS is {info.system.bios}; BiosTuner's catalogue is for BIOS {info.catalogue_bios}.</b><div class="muted">Settings are shown but nothing can be written until a catalogue for this BIOS is added.</div></div></div>
+            <div class="banner warn"><Icon name="warn" /><div><b>The installed BIOS is {info.system.bios}; BiosTuner's catalogue is for BIOS {info.catalogue_bios}.</b><div class="muted">Settings are shown; profiles are written only with a catalogue of this BIOS version.</div></div></div>
           {/if}
           {#if info?.nvram_error}
             <div class="banner bad"><Icon name="warn" /><div><b>No access to the firmware.</b><div class="muted">{info.nvram_error}</div></div></div>
@@ -427,10 +427,9 @@
               <h3><Icon name="chip" size={14} />BIOS</h3>
               <div class="big">{info?.system?.bios ?? "–"}<span class="small muted">&nbsp;{biosDate(info?.system?.bios_date)}</span></div>
               <div class="kv">
-                {#each writableRoutes as [what, how, ok]}
-                  <span>{what}</span><span class:okc={ok} title={ok ? `Written ${how === "direct" ? "directly into NVRAM" : "through ASUS's WMI interface"}` : "The firmware cannot be reached"}>{ok ? how : "not reachable"}</span>
-                {/each}
-                <span>Ai Tweaker, CBS, PBS</span><span class="muted">shown only</span>
+                <span>Values from</span><span title={seed?.path ?? ""}>{seed?.label ?? "–"}</span>
+                <span>Profiles go to</span><span class:badc={!info?.drive}>{info?.drive ? `${info.drive}\\` : "choose a drive"}</span>
+                <span>Load in the BIOS</span><span>Tool › ASUS User Profile</span>
               </div>
               <div class="chips">
                 {#if info?.bios_matches}<span class="chip ok"><Icon name="check" size={11} />catalogue matches</span>{/if}
@@ -498,8 +497,8 @@
               {#if profiles === null}
                 <div class="note">Reading…</div>
               {:else if profiles.length}
-                <div class="plist">{#each profiles.slice(0, 4) as p}<button class="pitem" onclick={() => toPending("profile_changes", { name: p.name }, `“${p.name}”`)} title="Load: lists what differs as changes"><span class="grow">{p.name}</span><span class="muted small">{Object.keys(p.values).length} setting{Object.keys(p.values).length === 1 ? "" : "s"}</span></button>{/each}</div>
-              {:else}<div class="note">No profiles yet. Save the current settings as one to come back to them.</div>{/if}
+                <div class="plist">{#each profiles.slice(0, 4) as p (p.path)}<button class="pitem" onclick={() => startFrom("seed_cmo", { path: p.path })} title="Start from it: its values are shown and saved"><span class="grow">{p.name}</span><span class="muted small">{p.place === "drive" ? info?.drive : "saved"} · {fmtTime(p.modified)}</span></button>{/each}</div>
+              {:else}<div class="note">No .CMO profiles on {info?.drive ?? "the drive"} yet. “Save .CMO” writes one.</div>{/if}
             </section>
           </div>
         </div>
@@ -507,7 +506,6 @@
       {:else if view.kind === "form"}
         {@const fid = view.form}
         {@const root = crumbs(fid)[0]}
-        {@const ro = ["setup/0x2714", "cbs/0x7000", "pbs/0xB"].includes(root)}
         {@const perCore = (itemsOf[fid] ?? []).filter((i) => i.id.startsWith("aod/percore-"))}
         <div class="page">
           <nav class="crumbs">
@@ -518,7 +516,7 @@
           </nav>
           <div class="pagehead">
             <div><h1>{forms[fid].title}</h1>
-              <div class="sub">{countShown(fid)} settings{#if ro}&nbsp;· shown only: Windows cannot change this part of the BIOS{/if}</div></div>
+              <div class="sub">{countShown(fid)} settings</div></div>
             <div class="tools">
               <div class="seg small" role="radiogroup" aria-label="Show">
                 {#each [["all", "All"], ["changed", "Not default"], ["pending", "Changing"]] as [k, l]}
@@ -528,7 +526,6 @@
               <label class="toggle"><input type="checkbox" bind:checked={showHidden} /><span>Hidden settings</span></label>
             </div>
           </div>
-          {#if ro}<div class="banner info"><Icon name="lock" /><div>The firmware locks these settings while Windows runs. {#if root === "setup/0x2714"}Many of them have a copy in <button class="link" onclick={() => go({ kind: "form", form: "aod/0x100" })}>AMD Overclocking</button>, which wins when it is set.{/if}</div></div>{/if}
           {#if childForms(fid).length}
             <div class="subforms">
               {#each childForms(fid) as k}
@@ -549,7 +546,7 @@
           {#if rowsOf(fid).filter((i) => !i.id.startsWith("aod/percore-")).length}
             <div class="list">
               {#each rowsOf(fid).filter((i) => !i.id.startsWith("aod/percore-")) as it (it.id)}
-                <Setting item={it} value={values.numbers[it.id]} pending={pending[it.id]} get={getv} greyed={vis(it).greyed} onchange={setPending} />
+                <Setting item={it} value={it.kind === "string" ? values.texts[it.id] : values.numbers[it.id]} pending={pending[it.id]} get={getv} greyed={vis(it).greyed} locked={!editable(it)} onchange={setPending} />
               {/each}
             </div>
           {:else if !childForms(fid).length || filter !== "all"}
@@ -562,26 +559,27 @@
 
       {:else if view.kind === "profiles"}
         <div class="page">
-          <div class="pagehead"><div><h1>Profiles</h1><div class="sub">Named sets of the settings Windows can change, kept in BiosTunerData</div></div>
-            <div class="tools"><button class="btn" onclick={openCmo}><Icon name="file" size={14} />Open an ASUS profile (.CMO)…</button>
-              <button class="btn primary" onclick={() => (dialog = { kind: "profile" })}><Icon name="plus" size={14} />Save current settings…</button></div></div>
+          <div class="pagehead"><div><h1>Profiles</h1><div class="sub">ASUS profiles (.CMO) on {info?.drive ?? "the drive"} and saved in BiosTunerData. The BIOS loads them in Tool › ASUS User Profile › Load from USB.</div></div>
+            <div class="tools"><button class="btn" onclick={openCmo}><Icon name="file" size={14} />Open a .CMO…</button>
+              {#if info?.drive}<button class="btn" onclick={() => invoke("open_folder", { name: "drive" }).catch((e) => (dialog = { kind: "error", text: String(e) }))}><Icon name="folder" size={14} />Open {info.drive}</button>{/if}</div></div>
           {#if profiles?.length}
             <div class="list">
-              {#each profiles as p (p.name)}
+              {#each profiles as p (p.path)}
+                {@const current = seed?.path === p.path}
                 <div class="row">
                   <span class="rowicon"><Icon name="bookmark" /></span>
-                  <div class="grow"><div class="t">{p.name}</div><div class="s">{Object.keys(p.values).length} setting{Object.keys(p.values).length === 1 ? "" : "s"} · BIOS {p.bios} · {fmtTime(p.created)}{p.note ? ` · ${p.note}` : ""}</div></div>
-                  <button class="btn" onclick={() => toPending("profile_changes", { name: p.name }, `“${p.name}”`)}>Load</button>
-                  <button class="iconbtn" title="Delete" aria-label="Delete {p.name}" onclick={() => (dialog = { kind: "delprofile", name: p.name })}><Icon name="trash" size={14} /></button>
+                  <div class="grow"><div class="t">{p.name} {#if current}<span class="chip info">values shown</span>{/if}</div>
+                    <div class="s">{p.place === "drive" ? `on ${info?.drive}` : "saved in BiosTunerData"} · {fmtTime(p.modified)} · {(p.size / 1024).toFixed(1)} KB{p.readable ? "" : " · not readable"}{p.board && p.board !== "ROG-STRIX-X870-I-GAMING-WIFI" ? ` · saved on ${p.board}` : ""}</div></div>
+                  <button class="btn" disabled={!p.readable || current} onclick={() => startFrom("seed_cmo", { path: p.path })}>Start from it</button>
                 </div>
               {/each}
             </div>
-          {:else}<div class="emptybox">No profiles yet. A profile keeps the values of every setting Windows can change (AMD Overclocking and the Setup options), including changes not written yet. Loading one lists what differs as changes. An ASUS profile saved from the BIOS (Tool › ASUS User Profile › Save to USB) can be opened too.</div>{/if}
+          {:else}<div class="emptybox">No .CMO profiles yet. “Save .CMO” writes every setting (the starting point with your changes) to {info?.drive ?? "the drive chosen in Settings"}; the BIOS loads it in Tool › ASUS User Profile › Load from USB. Profiles saved from the BIOS (Save to USB) show up here too.</div>{/if}
         </div>
 
       {:else if view.kind === "snapshots"}
         <div class="page">
-          <div class="pagehead"><div><h1>Snapshots</h1><div class="sub">Every settings store, saved before each write and on request</div></div>
+          <div class="pagehead"><div><h1>Snapshots</h1><div class="sub">Every settings store as Windows read it, taken by hand and before a BIOS update</div></div>
             <button class="btn" onclick={takeSnap}><Icon name="plus" size={14} />Take a snapshot</button></div>
           {#if snaps?.length}
             <div class="list">
@@ -590,7 +588,7 @@
                   <span class="rowicon"><Icon name="history" /></span>
                   <div class="grow"><div class="t">{fmtTime(s.time)} <span class="muted small">{fmtAgo(s.time)}</span></div><div class="s">{s.reason} · BIOS {s.bios} · {s.stores.length} stores</div></div>
                   <button class="btn" onclick={() => compareSnap(s.name)}><Icon name="compare" size={14} />{snapDiff[s.name] ? "Hide" : "Compare"}</button>
-                  <button class="btn" onclick={() => toPending("snapshot_changes", { name: s.name }, "this snapshot")}>Go back to it</button>
+                  <button class="btn" onclick={() => startFrom("seed_snapshot", { name: s.name })}>Start from it</button>
                   <button class="iconbtn" title="Delete" aria-label="Delete snapshot" onclick={() => (dialog = { kind: "delsnap", name: s.name })}><Icon name="trash" size={14} /></button>
                 </div>
                 {#if snapDiff[s.name]}
@@ -598,19 +596,27 @@
                     {#if snapDiff[s.name].length === 0}<div class="muted">The same as now.</div>{/if}
                     {#each snapDiff[s.name].slice(0, 100) as [id, a, b]}
                       {@const it = byId[id]}
-                      {#if it}<div class="drow"><span class="grow">{promptOf(it)} <span class="muted small">{pathText(it)}</span></span><span class="mono">{labelOf(it, a)}</span><Icon name="chevron" size={10} /><span class="mono">{labelOf(it, b)}</span>{#if it.route === "readonly"}<span class="lockicon"><Icon name="lock" size={11} /></span>{/if}</div>{/if}
+                      {#if it}<div class="drow"><span class="grow">{promptOf(it)} <span class="muted small">{pathText(it)}</span></span><span class="mono">{labelOf(it, a)}</span><Icon name="chevron" size={10} /><span class="mono">{labelOf(it, b)}</span>{#if !editable(it)}<span class="lockicon" title="Not part of a profile"><Icon name="lock" size={11} /></span>{/if}</div>{/if}
                     {/each}
                   </div>
                 {/if}
               {/each}
             </div>
-          {:else}<div class="emptybox">No snapshots yet. One is taken before every write.</div>{/if}
+          {:else}<div class="emptybox">No snapshots yet. One is taken before a BIOS file is put on the drive.</div>{/if}
         </div>
 
       {:else if view.kind === "settings"}
         <div class="page">
           <div class="pagehead"><div><h1>Settings</h1><div class="sub">BiosTuner keeps everything in the folder next to the program</div></div></div>
           <div class="list">
+            <div class="row"><div class="grow"><div class="t">Drive for profiles and BIOS files</div>
+              <div class="s">The BIOS reads FAT32 USB drives in Tool › ASUS User Profile › Load from USB and in EZ Flash 3.</div></div>
+              <select class="input drivesel" aria-label="Drive for profiles and BIOS files" value={info?.drive ?? ""} onchange={(e) => chooseDrive(e.currentTarget.value)}>
+                <option value="">none</option>
+                {#if info?.drive && !(drivesList ?? []).some((d) => d.letter === info.drive)}<option value={info.drive}>{info.drive} (not present)</option>{/if}
+                {#each drivesList ?? [] as d (d.letter)}<option value={d.letter}>{d.letter}{d.label ? ` ${d.label}` : ""} · {d.fs || "?"} · {d.kind}{d.size ? ` · ${(d.size / 1e9).toFixed(1)} GB` : ""}</option>{/each}
+              </select></div>
+            {#if info?.drive}{@const dd = (drivesList ?? []).find((d) => d.letter === info.drive)}{#if dd && dd.fs !== "FAT32"}<div class="row"><div class="grow"><div class="s badc">{info.drive} is {dd.fs || "unreadable"}: the BIOS reads FAT32.</div></div></div>{/if}{/if}
             <div class="row"><div class="grow"><div class="t">Data folder</div><div class="s mono">{info?.data_dir}</div></div><button class="btn" onclick={() => invoke("open_folder", { name: "" })}><Icon name="folder" size={14} />Open</button></div>
             <div class="row"><div class="grow"><div class="t">CPU readings</div><div class="s">{live?.note || "Windows' performance counters, once a second: package and core power (the CPU's RAPL counters), clocks, load. Shown only; BiosTuner changes nothing at runtime."}</div></div></div>
             <div class="row"><div class="grow"><div class="t">Settings catalogue</div><div class="s">BIOS {info?.catalogue_bios} of the {info?.catalogue_board}: {cat.items.length} settings in {cat.forms.length} pages, made from the BIOS image</div></div></div>
@@ -623,22 +629,9 @@
     {#if !changesHidden}
     <aside class="changes">
       <div class="chead"><h2>Changes</h2>{#if pendingList.length}<b class="n">{pendingList.length}</b>{/if}</div>
-      {#if report?.error}
-        <div class="result bad"><Icon name="warn" /><div><b>Nothing was written.</b><div>{report.error}</div></div></div>
-      {:else if report}
-        {@const bad = report.outcomes.filter((o) => !o.ok)}
-        <div class="result" class:bad={bad.length}>
-          <Icon name={bad.length ? "warn" : "check"} />
-          <div><b>{bad.length ? `${bad.length} of ${report.outcomes.length} settings not written` : `${report.outcomes.length} setting${report.outcomes.length > 1 ? "s" : ""} written`}</b>
-            <div>{bad.length ? "The others are in place." : "They take effect at the next restart."} Snapshot {report.snapshot}.</div></div>
-        </div>
-        {#each bad as o}<div class="cerr"><b>{o.prompt}</b>: {o.message}</div>{/each}
-        {#if report.outcomes.some((o) => o.ok)}
-          <div class="restart">
-            <button class="btn primary" onclick={() => (dialog = { kind: "restart", fw: false })}><Icon name="restart" size={14} />Restart now</button>
-            <button class="btn" onclick={() => (dialog = { kind: "restart", fw: true })}>Restart into BIOS</button>
-          </div>
-        {/if}
+      {#if saved}
+        <div class="result"><Icon name="check" /><div><b>Saved {saved.path}</b>
+          <div>{saved.differs_from_bios} {saved.differs_from_bios === 1 ? "setting differs" : "settings differ"} from the BIOS now. In the BIOS: Tool › ASUS User Profile › Load from USB, choose this file, then save and exit.</div></div></div>
       {/if}
       <div class="clist">
         {#each pendingList as p (p.item.id)}
@@ -651,13 +644,13 @@
             <button class="iconbtn" aria-label="Drop this change" title="Drop this change" onclick={() => setPending(p.item.id, undefined)}><Icon name="x" size={14} /></button>
           </div>
         {:else}
-          {#if !report}<div class="cempty"><Icon name="sliders" size={28} /><p>Changed settings collect here.</p><p class="muted small">They are written together, after a snapshot of every store, and take effect at the next restart.</p></div>{/if}
+          {#if !saved}<div class="cempty"><Icon name="sliders" size={28} /><p>Changed settings collect here.</p><p class="muted small">“Save .CMO” writes every setting with them as an ASUS profile on {info?.drive ?? "the chosen drive"}; the BIOS loads it in Tool › ASUS User Profile.</p></div>{/if}
         {/each}
       </div>
       {#if pendingList.length}
         <div class="cfoot">
-          <button class="btn ghost grow" onclick={() => { pending = {}; report = null; }}>Discard all</button>
-          <button class="btn ghost grow" onclick={() => (dialog = { kind: "profile" })}>Save as a profile…</button>
+          <button class="btn ghost grow" onclick={() => { pending = {}; saved = null; }}>Discard all</button>
+          <button class="btn ghost grow" onclick={openSave}>Save .CMO…</button>
         </div>
       {/if}
     </aside>
@@ -668,51 +661,47 @@
     <div class="l">
       <span class="acc" class:idle={!info?.bios_matches}>BIOS {info?.system?.bios ?? "…"}</span>
       {#if info}<span>{info.bios_matches ? "catalogue matches" : `catalogue is for ${info.catalogue_bios}`}</span>{/if}
-      {#if cat}<span>{cat.items.filter((i) => i.route !== "readonly").length} of {cat.items.length} settings writable</span>{/if}
+      {#if cat && info}<span>{cat.items.filter(editable).length} of {cat.items.length} settings in a profile</span>{/if}
     </div>
     <div class="r">
       {#if okLive(live)}<span>{live.package_w?.toFixed(0)} W{busiest ? ` · ${(busiest.mhz / 1000).toFixed(2)} GHz` : ""}</span>{/if}
-      {#if pendingList.length}<span class="pendc">{pendingList.length} not written</span>{/if}
+      {#if pendingList.length}<span class="pendc">{pendingList.length} not saved</span>{/if}
     </div>
   </footer>
 
   {#if dialog}
     <div class="scrim" role="presentation" onclick={(e) => { if (e.target === e.currentTarget) dialog = null; }}>
       <div class="dialog" role="dialog" aria-modal="true">
-        {#if dialog.kind === "apply"}
-          <h3>Write {pendingList.length} setting{pendingList.length > 1 ? "s" : ""}?</h3>
-          <p>A snapshot of every settings store is taken first. AMD Overclocking settings are written directly, Setup options through ASUS’s WMI interface; each is read back. They take effect at the next restart.</p>
-          <div class="dlglist">{#each pendingList.slice(0, 8) as p}<div><span class="grow">{promptOf(p.item)}</span><span class="mono">{labelOf(p.item, p.from)} → {labelOf(p.item, p.to)}</span></div>{/each}{#if pendingList.length > 8}<div class="muted">and {pendingList.length - 8} more</div>{/if}</div>
-          <div class="actions"><button class="btn" onclick={() => (dialog = null)}>Cancel</button><button class="btn primary" onclick={doApply}>Write</button></div>
+        {#if dialog.kind === "save"}
+          <h3>Save as an ASUS profile</h3>
+          <p>Every setting of <b>{seed?.label}</b>{pendingList.length ? `, with your ${pendingList.length} change${pendingList.length > 1 ? "s" : ""}` : ""}, as a .CMO the BIOS loads in Tool › ASUS User Profile › Load from USB.</p>
+          <input class="input dlginput" placeholder="Name: up to 14 letters, digits, - or _" bind:value={saveName} aria-label="Profile name" />
+          <div class="muted small dlgpath">{info?.drive}\{saveName.trim() || "name"}.CMO, and a copy in BiosTunerData\profiles</div>
+          <label class="toggle dlgtoggle"><input type="checkbox" bind:checked={saveReplace} /><span>Replace a file with this name</span></label>
+          {#if pendingList.length}<div class="dlglist">{#each pendingList.slice(0, 8) as p}<div><span class="grow">{promptOf(p.item)}</span><span class="mono">{labelOf(p.item, p.from)} → {labelOf(p.item, p.to)}</span></div>{/each}{#if pendingList.length > 8}<div class="muted">and {pendingList.length - 8} more</div>{/if}</div>{/if}
+          <div class="actions"><button class="btn" onclick={() => (dialog = null)}>Cancel</button><button class="btn primary" disabled={!nameOk || !!busy} onclick={doSave}>Save</button></div>
+        {:else if dialog.kind === "seed"}
+          <h3>Start from</h3>
+          <p>The values shown, and saved with your changes, come from <b>{seed?.label}</b>{seed && seed.kind !== "bios" ? ` (${seed.differs_from_bios} ${seed.differs_from_bios === 1 ? "setting differs" : "settings differ"} from the BIOS now)` : ""}{seed && !seed.board_matches ? `, saved on ${seed.board}` : ""}.</p>
+          <div class="choices">
+            <button class="choice" onclick={() => startFrom("seed_bios", {})}><Icon name="chip" size={16} /><span class="grow"><span class="t">The BIOS now</span><span class="s">Read every setting again</span></span></button>
+            <button class="choice" onclick={openCmo}><Icon name="file" size={16} /><span class="grow"><span class="t">An ASUS profile (.CMO)…</span><span class="s">Saved by the BIOS or by BiosTuner</span></span></button>
+            <button class="choice" onclick={() => { dialog = null; go({ kind: "snapshots" }); }}><Icon name="history" size={16} /><span class="grow"><span class="t">A snapshot…</span><span class="s">Settings as BiosTuner read them earlier</span></span></button>
+          </div>
+          <div class="actions"><button class="btn" onclick={() => (dialog = null)}>Close</button></div>
+        {:else if dialog.kind === "discard"}
+          <h3>Discard {pendingList.length} change{pendingList.length > 1 ? "s" : ""}?</h3>
+          <p>Starting from somewhere else drops the changes not saved yet.</p>
+          <div class="actions"><button class="btn" onclick={() => (dialog = null)}>Keep them</button><button class="btn danger" onclick={() => useSeed(dialog.cmd, dialog.args)}>Discard</button></div>
         {:else if dialog.kind === "restart"}
           <h3>{dialog.fw ? "Restart into the BIOS setup?" : "Restart now?"}</h3>
           <p>Windows restarts at once; unsaved work in other programs is lost.{dialog.fw ? " The PC starts in the BIOS setup screen." : ""}</p>
           <div class="actions"><button class="btn" onclick={() => (dialog = null)}>Cancel</button><button class="btn primary" onclick={() => invoke("restart", { firmware: dialog.fw }).catch((e) => (dialog = { kind: "error", text: String(e) }))}>Restart</button></div>
-        {:else if dialog.kind === "profile"}
-          <h3>Save as a profile</h3>
-          <p>The current value of every setting Windows can change{pendingList.length ? `, with the ${pendingList.length} changes not written yet` : ""}.</p>
-          <input class="input dlginput" placeholder="Name" bind:value={profileName} />
-          <input class="input dlginput" placeholder="Note (optional)" bind:value={profileNote} />
-          <div class="actions"><button class="btn" onclick={() => (dialog = null)}>Cancel</button><button class="btn primary" disabled={!profileName.trim()} onclick={saveProfile}>Save</button></div>
-        {:else if dialog.kind === "cmo" && cmo}
-          {@const pl = cmo.plan}
-          <h3>ASUS profile {cmo.file}</h3>
-          {#if !cmo.board_matches}<div class="banner bad"><Icon name="warn" /><div><b>Saved on another board ({cmo.board || "unknown"}).</b> Its settings are not used.</div></div>{/if}
-          <p>{pl.changes.length ? `${pl.changes.length} setting${pl.changes.length > 1 ? "s" : ""} Windows can write differ from the BIOS now` : "The settings Windows can write already match it"}{pl.translated.length ? `; ${pl.translated.length} of them are its Ai Tweaker Curve Optimizer values, put into AMD Overclocking (which overrides Ai Tweaker)` : ""}.</p>
-          {#if pl.changes.length}<div class="dlglist">{#each pl.changes.slice(0, 8) as c}{@const it = byId[c.id]}{#if it}<div><span class="grow">{promptOf(it)}</span><span class="mono">{labelOf(it, values.numbers[c.id])} → {labelOf(it, c.value)}</span></div>{/if}{/each}{#if pl.changes.length > 8}<div class="muted">and {pl.changes.length - 8} more</div>{/if}</div>{/if}
-          {#if pl.locked.length}
-            <p class="muted small">{pl.locked.length} setting{pl.locked.length > 1 ? "s" : ""} in menus Windows cannot change (Ai Tweaker, CBS, PBS) differ too; load the .CMO in the BIOS for those:</p>
-            <div class="dlglist">{#each pl.locked.slice(0, 8) as [id, a, b]}{@const it = byId[id]}{#if it}<div><span class="grow">{promptOf(it)} <Icon name="lock" size={10} /></span><span class="mono">{labelOf(it, a)} → {labelOf(it, b)}</span></div>{/if}{/each}{#if pl.locked.length > 8}<div class="muted">and {pl.locked.length - 8} more</div>{/if}</div>
-          {/if}
-          {#if cmo.board_matches}<input class="input dlginput" placeholder="Profile name" bind:value={cmo.name} aria-label="Profile name" />{/if}
-          <div class="actions"><button class="btn" onclick={() => (dialog = null)}>Close</button>
-            <button class="btn" disabled={!cmo.board_matches || !cmo.name.trim()} onclick={cmoSave}>Save as a profile</button>
-            <button class="btn primary" disabled={!cmo.board_matches || !pl.changes.length} onclick={cmoToChanges}>Add {pl.changes.length} to the changes</button></div>
-        {:else if dialog.kind === "delprofile" || dialog.kind === "delsnap"}
-          <h3>Delete {dialog.kind === "delsnap" ? "this snapshot" : `“${dialog.name}”`}?</h3>
+        {:else if dialog.kind === "delsnap"}
+          <h3>Delete this snapshot?</h3>
           <p>It is removed from BiosTunerData. The BIOS settings do not change.</p>
           <div class="actions"><button class="btn" onclick={() => (dialog = null)}>Cancel</button>
-            <button class="btn danger" onclick={() => { const d = dialog; dialog = null; invoke(d.kind === "delsnap" ? "snapshot_delete" : "profile_delete", { name: d.name }).then(d.kind === "delsnap" ? loadSnaps : loadProfiles).catch((e) => (dialog = { kind: "error", text: String(e) })); }}>Delete</button></div>
+            <button class="btn danger" onclick={() => { const d = dialog; dialog = null; invoke("snapshot_delete", { name: d.name }).then(loadSnaps).catch((e) => (dialog = { kind: "error", text: String(e) })); }}>Delete</button></div>
         {:else}
           <h3>{dialog.title ?? "Something went wrong"}</h3>
           <p class="seltext">{dialog.text}</p>
@@ -739,7 +728,9 @@
   .tbtn { height: 24px; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; position: relative; }
   .tbtn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
   .tbtn.on { color: var(--text); }
-  .tbtn.write { background: var(--accent); color: #fff; padding: 0 12px; margin-right: 4px; min-width: 96px; justify-content: center; }
+  .tbtn.write { background: var(--accent); color: #fff; padding: 0 12px; margin-right: 4px; min-width: 128px; justify-content: center; }
+  .tbtn.seedchip { border: 1px solid var(--line-2); color: var(--text); max-width: 220px; }
+  .seedlabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tbtn.write:hover:not(:disabled) { background: var(--accent-2); color: #fff; }
   .tbtn.write:disabled { background: #2d2d2d; color: var(--faint); cursor: default; }
   .tbtn .n { position: absolute; top: -2px; right: -4px; }
@@ -894,7 +885,15 @@
   .dlglist { display: grid; gap: 4px; margin: 0 0 16px; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; max-height: 220px; overflow: auto; }
   .dlglist > div { display: flex; gap: 12px; }
   .dlglist .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .dlginput { width: 100%; margin: 0 0 10px; }
+  .dlginput { width: 100%; margin: 0 0 6px; }
+  .dlgpath { margin: 0 0 10px; overflow-wrap: anywhere; }
+  .dlgtoggle { margin: 0 0 12px; }
+  .choices { display: grid; gap: 6px; margin: 0 0 14px; }
+  .choice { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--bg); color: var(--muted); text-align: left; cursor: pointer; }
+  .choice:hover { background: var(--hover); color: var(--text); }
+  .choice .grow { display: flex; flex-direction: column; }
+  .drivesel { width: 300px; }
+  .badc { color: var(--bad) !important; }
   .dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 
   @media (max-width: 1240px) { .body { grid-template-columns: 232px minmax(0, 1fr) 288px; } .body.nochanges { grid-template-columns: 232px minmax(0, 1fr); } .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .card.span2 { grid-column: span 2; } }

@@ -1,5 +1,17 @@
 # BiosTuner features
 
+## 0.5.0 (#8)
+- Profiles instead of writes: the values come from the BIOS now, a .CMO or a snapshot (the chip in the title bar);
+  every setting of the profile's stores is editable, Ai Tweaker included; "Save .CMO" writes all settings with the
+  changes to the chosen drive and BiosTunerData/profiles. Templates: the starting profile's text, else the built-in
+  BIOS 1805 template; EfiCompress port reproduces ASUS's files byte for byte.
+- Ai Tweaker text fields with a number partner (DRAM timings) are editable when the plain mapping is proven by the
+  starting values; voltages and BCLK stay as they are.
+- A drive setting (Settings, kept in settings.json) for profiles and BIOS files; the BIOS update page puts the
+  checked .CAP on it for EZ Flash 3 and lists and removes BIOS files there. ESP staging removed.
+- CLI: `cmo show`, `cmo write OUT.CMO [--from FILE.CMO|snapshot:NAME] [ID=VALUE|ID=TEXT]...`, `drives`,
+  `firmware put VERSION DRIVE`, `firmware status`.
+
 ## 0.4.0 (#7)
 - BIOS update through ASUS EZ Flash 3: one copy of ASUS's .CAP, under ASUS's file name, in \BiosTuner on the EFI
   system partition of the firmware's boot option; "Restart into the BIOS"; the user selects the file in Tool › ASUS EZ

@@ -1,48 +1,86 @@
-//! ASUS .CMO profiles (the BIOS's "Save to USB"): EFI-compressed text holding the C typedefs and, per settings
-//! store, a `$ProfileData(STRUCT)` hex dump of its bytes. Loading one gives the changes that make the settings
-//! Windows can write match it, translates its Ai Tweaker Curve Optimizer and Curve Shaper values into AMD
-//! Overclocking (whose active values override Ai Tweaker's), and lists what differs in the locked stores.
+//! ASUS .CMO profiles (the BIOS's "Save to USB" / "Load from USB"): EFI-compressed text with a short header, the C
+//! typedefs and, per settings store, a `$ProfileData(STRUCT)` hex dump of the store's bytes (11 stores, each the size
+//! of the store Windows reads). BiosTuner reads a .CMO as a starting point and writes the edited settings as a .CMO:
+//! the text of a template from the same BIOS version with only the hex digits replaced (the text keeps its length),
+//! compressed the way ASUS does (efi_compress.rs reproduces ASUS's files byte for byte). The BIOS then loads it in
+//! Tool > ASUS User Profile > Load from USB; that covers every menu, Ai Tweaker, CBS and PBS included.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use anyhow::{Context, Result, bail};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use crate::apply::Change;
-use crate::catalog::{Catalog, Route};
+use crate::catalog::{Catalog, Item};
 use crate::cond::item_visibility;
-use crate::state::{State, StoreData, get};
+use crate::state::{State, StoreData, put};
 
 pub struct Cmo {
     /// The board the profile was saved on ("ROG-STRIX-X870-I-GAMING-WIFI").
     pub board: String,
     /// Struct name -> the store's bytes.
     pub structs: BTreeMap<String, Vec<u8>>,
+    /// The decompressed text (header, typedefs, hex dumps): the template for profiles written from it.
+    pub text: Vec<u8>,
+}
+
+/// The `$ProfileData(STRUCT)` blocks of a decompressed .CMO: struct name and the byte range of its hex dump.
+fn blocks(text: &[u8]) -> Vec<(String, Range<usize>)> {
+    let mut out = Vec::new();
+    let tag = b"$ProfileData(";
+    let mut i = 0;
+    while let Some(p) = find(&text[i..], tag) {
+        let start = i + p + tag.len();
+        let Some(close) = find(&text[start..], b")") else { break };
+        let name = String::from_utf8_lossy(&text[start..start + close]).into_owned();
+        let body = start + close + 1;
+        let end = find(&text[body..], b"$End").map(|e| body + e).unwrap_or(text.len());
+        if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            out.push((name, body..end));
+        }
+        i = end.max(body);
+    }
+    out
+}
+
+fn find(h: &[u8], n: &[u8]) -> Option<usize> {
+    h.windows(n.len()).position(|w| w == n)
+}
+
+/// Positions of the hex byte pairs in a block (two hex digits each).
+fn hex_pairs(text: &[u8], r: Range<usize>) -> Vec<usize> {
+    let mut v = Vec::new();
+    let mut i = r.start;
+    while i + 1 < r.end {
+        if text[i].is_ascii_hexdigit() && text[i + 1].is_ascii_hexdigit() {
+            v.push(i);
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    v
+}
+
+fn hexval(c: u8) -> u8 {
+    (c as char).to_digit(16).unwrap_or(0) as u8
 }
 
 pub fn parse(file: &[u8]) -> Result<Cmo> {
-    let raw = crate::efi_decompress::decompress(file).context("not an ASUS .CMO profile")?;
-    let text = String::from_utf8_lossy(&raw);
-    if !text.starts_with("$ProfileData") {
+    let text = crate::efi_decompress::decompress(file).context("not an ASUS .CMO profile")?;
+    if !text.starts_with(b"$ProfileData") {
         bail!("not an ASUS .CMO profile");
     }
-    let board: String = raw.get(15..80).unwrap_or(&[]).iter().take_while(|c| **c != 0).map(|c| *c as char).collect();
+    let board: String = text.get(15..80).unwrap_or(&[]).iter().take_while(|c| **c != 0).map(|c| *c as char).collect();
     let mut structs = BTreeMap::new();
-    let mut rest = &text[..];
-    while let Some(i) = rest.find("$ProfileData(") {
-        rest = &rest[i + 13..];
-        let Some(close) = rest.find(')') else { break };
-        let name = rest[..close].to_string();
-        let body_end = rest.find("$End").unwrap_or(rest.len());
-        let hex: String = rest[close + 1..body_end].chars().filter(|c| c.is_ascii_hexdigit()).collect();
-        let bytes = (0..hex.len() / 2).map(|k| u8::from_str_radix(&hex[2 * k..2 * k + 2], 16)).collect::<Result<Vec<_>, _>>()?;
+    for (name, r) in blocks(&text) {
+        let bytes = hex_pairs(&text, r).into_iter().map(|p| hexval(text[p]) << 4 | hexval(text[p + 1])).collect();
         structs.insert(name, bytes);
-        rest = &rest[body_end..];
     }
     if structs.is_empty() {
         bail!("the .CMO holds no settings");
     }
-    Ok(Cmo { board, structs })
+    Ok(Cmo { board, structs, text })
 }
 
 impl Cmo {
@@ -58,101 +96,242 @@ impl Cmo {
     }
 }
 
-/// Setup fields that hold the profile's own bookkeeping (its name, slot, the last loaded profile): never changes.
-fn bookkeeping(field: &str) -> bool {
-    ["SaveSetupProfile", "LoadSetupProfile", "LastSetupProfileName", "SaveSetupProfileToUsb", "LoadSetupProfileFromUsb"].iter().any(|p| field.starts_with(p))
+/// Stores a .CMO carries (those the catalogue maps to a profile struct): (store, struct).
+pub fn profile_stores(cat: &Catalog) -> Vec<(&str, &str)> {
+    cat.stores.iter().filter_map(|s| Some((s.name.as_str(), s.struct_name.as_deref()?))).collect()
 }
 
-#[derive(Clone, Debug, Serialize)]
-pub struct Plan {
-    /// Writable settings that differ (one per store field).
-    pub changes: Vec<Change>,
-    /// Of those, the ids that come from Ai Tweaker values translated into AMD Overclocking.
-    pub translated: Vec<String>,
-    /// Settings in locked stores that differ and are shown in the BIOS: (id, now, profile).
-    pub locked: Vec<(String, Option<u64>, Option<u64>)>,
+/// Whether a setting can be part of a .CMO: its store is one of the profile's stores.
+pub fn in_profile(cat: &Catalog, it: &Item) -> bool {
+    it.store.as_deref().is_some_and(|st| cat.store(st).is_some_and(|s| s.struct_name.is_some()))
 }
 
-pub fn plan(cat: &Catalog, now: &State, target: &State) -> Plan {
+/// The number field beside an ASUS text field: same store and prompt, kind numeric.
+fn partner_of<'a>(cat: &'a Catalog, it: &Item) -> Option<&'a Item> {
+    if it.kind != "string" {
+        return None;
+    }
+    cat.items.iter().find(|p| p.kind == "numeric" && p.store == it.store && p.prompt.trim() == it.prompt.trim() && p.id != it.id)
+}
+
+/// The text holds a set value (not "Auto") equal to its number: the plain mapping, proven by this state.
+fn identity_proven(cat: &Catalog, state: &State, it: &Item) -> bool {
+    let (Some(p), Some(text)) = (partner_of(cat, it), state.text(it)) else { return false };
+    let t = text.trim();
+    !t.eq_ignore_ascii_case("auto") && t.parse::<u64>().ok().is_some_and(|n| Some(n) == state.value(p) && n != 0)
+}
+
+/// The number field that goes with an ASUS text field (Ai Tweaker keeps e.g. Tcl both as text "30" and as number 30,
+/// "Auto" = 0), when the plain mapping holds: the text and number agree now ("Auto" with 0, or the same number), and
+/// the mapping is proven by a set value, in this field or in another text field of the same page (the DRAM timings
+/// share one page). Fields stored in other units (volts as text, a coded number) never pass.
+pub fn number_partner<'a>(cat: &'a Catalog, state: &State, it: &Item) -> Option<&'a Item> {
+    let partner = partner_of(cat, it)?;
+    let text = state.text(it)?;
+    let num = state.value(partner)?;
+    let t = text.trim();
+    let agrees = if t.eq_ignore_ascii_case("auto") { num == 0 } else { t.parse::<u64>().ok() == Some(num) };
+    if !agrees {
+        return None;
+    }
+    let proven = identity_proven(cat, state, it)
+        || cat.items.iter().any(|o| o.kind == "string" && o.form == it.form && o.id != it.id && identity_proven(cat, state, o));
+    proven.then_some(partner)
+}
+
+/// One change to a starting point: a number for choices and numbers, a text for ASUS text fields.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Edit {
+    pub id: String,
+    #[serde(default)]
+    pub value: Option<u64>,
+    #[serde(default)]
+    pub text: Option<String>,
+}
+
+fn put_text(data: &mut [u8], off: u32, size: u32, text: &str) -> Result<()> {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    if (units.len() + 1) * 2 > size as usize {
+        bail!("\"{text}\" is longer than {} characters", size / 2 - 1);
+    }
+    let (o, n) = (off as usize, size as usize);
+    if o + n > data.len() {
+        bail!("outside its store");
+    }
+    data[o..o + n].fill(0);
+    for (k, u) in units.iter().enumerate() {
+        data[o + 2 * k..o + 2 * k + 2].copy_from_slice(&u.to_le_bytes());
+    }
+    Ok(())
+}
+
+/// The starting point with the edits applied. Each edit is checked: the setting is part of a profile, the value is
+/// one of its options or within its range, a text field has a number partner (both change), and no edited setting
+/// ends up greyed out by the BIOS with the final values.
+pub fn edit(cat: &Catalog, seed: &State, edits: &[Edit]) -> Result<State> {
+    let mut s = seed.clone();
     let idx = cat.index();
-    let mut changes: Vec<Change> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    let push = |changes: &mut Vec<Change>, id: &str, v: u64| {
-        if let Some(c) = changes.iter_mut().find(|c| c.id == id) {
-            c.value = v;
+    for e in edits {
+        let it = cat.item(&e.id).with_context(|| format!("{}: not in the catalogue", e.id))?;
+        let what = || format!("{} ({})", it.prompt.trim(), it.id);
+        if !in_profile(cat, it) {
+            bail!("{}: not part of a profile; the BIOS screen keeps it elsewhere", what());
+        }
+        let store = it.store.clone().unwrap_or_default();
+        let off = it.offset.with_context(|| format!("{}: no offset", what()))?;
+        if let Some(text) = &e.text {
+            let partner = number_partner(cat, seed, it).with_context(|| format!("{}: this text field is changed in the BIOS screen only", what()))?;
+            let num = if text.trim().eq_ignore_ascii_case("auto") {
+                0
+            } else {
+                text.trim().parse::<u64>().map_err(|_| anyhow::anyhow!("{}: \"{text}\" is neither Auto nor a whole number", what()))?
+            };
+            let shown = if num == 0 { "Auto".to_string() } else { num.to_string() };
+            let data = &mut s.stores.get_mut(&store).with_context(|| format!("{}: store {store} missing", what()))?.data;
+            put_text(data, off, it.size, &shown)?;
+            let p_off = partner.offset.context("partner offset")?;
+            if !put(data, p_off, partner.size, num) {
+                bail!("{}: its number field is outside the store", what());
+            }
         } else {
-            changes.push(Change { id: id.into(), value: v });
-        }
-    };
-    for it in cat.items.iter().filter(|i| i.route != Route::Readonly) {
-        if it.field.as_deref().is_some_and(bookkeeping) {
-            continue;
-        }
-        let (Some(a), Some(b)) = (now.value(it), target.value(it)) else { continue };
-        if !seen.insert((it.store.clone(), it.offset)) {
-            continue;
-        }
-        if a != b && it.accepts(b) {
-            push(&mut changes, &it.id, b);
-        }
-    }
-    // Ai Tweaker -> AMD Overclocking, by field name, for the groups where an active AMD Overclocking value replaces
-    // Ai Tweaker's: the Curve Optimizer (when the profile's Ai Tweaker mode is not Auto), the GFX Curve Optimizer,
-    // and each Curve Shaper point that is not Auto.
-    let mut translated = Vec::new();
-    let ai = target.stores.get("VARSTORE_OCMR_SETTINGS_NAME");
-    let field_of = |store: &str, f: &str| cat.items.iter().find(|i| i.store.as_deref() == Some(store) && i.field.as_deref() == Some(f) && i.route != Route::Readonly);
-    let ai_struct = fields_of(cat, "VARSTORE_OCMR_SETTINGS_NAME");
-    if let (Some(ai), Some(ai_struct)) = (ai, ai_struct) {
-        let ai_val = |f: &str| ai_struct.get(f).and_then(|(o, s)| get(&ai.data, *o, *s));
-        let mut groups: Vec<Vec<String>> = Vec::new();
-        if ai_val("AodCurveOptimizer").is_some_and(|v| v != 0) {
-            let mut g = vec!["AodCurveOptimizer".to_string(), "AodAllCoreCurveOptimizerSign".into(), "AodAllCoreCurveOptimizerMagnitude".into()];
-            for k in 0..64 {
-                g.push(format!("AodPerCoreCurveOptimizerSign[{k}]"));
-                g.push(format!("AodPerCoreCurveOptimizerMagnitude[{k}]"));
+            let v = e.value.with_context(|| format!("{}: no value", what()))?;
+            if !it.accepts(v) {
+                bail!("{}: {v} is not a value of this setting", what());
             }
-            groups.push(g);
-        }
-        if ai_val("AodGfxCurveOptimizer").is_some_and(|v| v != 0) {
-            groups.push(vec!["AodGfxCurveOptimizer".into(), "AodGfxCurveOptimizerSign".into(), "AodGfxCurveOptimizerMagnitude".into()]);
-        }
-        for f in ["Min", "Low", "Med", "High", "Max"] {
-            for t in ["Low", "Med", "High"] {
-                let base = format!("AodCurveShaper{f}Frq{t}Temp");
-                if ai_val(&base).is_some_and(|v| v != 255) {
-                    groups.push(vec![base.clone(), format!("{base}Sign"), format!("{base}Magnitude")]);
-                }
+            let data = &mut s.stores.get_mut(&store).with_context(|| format!("{}: store {store} missing", what()))?.data;
+            if !put(data, off, it.size, v) {
+                bail!("{}: outside its store", what());
             }
         }
-        for f in groups.into_iter().flatten() {
-            let (Some(v), Some(it)) = (ai_val(&f), field_of("AodSetupRpl", &f)) else { continue };
-            if !it.accepts(v) || now.value(it) == Some(v) && !changes.iter().any(|c| c.id == it.id) {
-                continue;
-            }
-            push(&mut changes, &it.id, v);
-            translated.push(it.id.clone());
+    }
+    for e in edits {
+        let it = cat.item(&e.id).expect("checked above");
+        let get = |id: &str| idx.get(id).and_then(|i| s.value(i));
+        if item_visibility(it, &get).greyed {
+            bail!("{} ({}): the BIOS greys this out with the other values", it.prompt.trim(), it.id);
         }
     }
-    let get_now = |id: &str| idx.get(id).and_then(|i| now.value(i));
-    let mut locked = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for it in cat.items.iter().filter(|i| i.route == Route::Readonly) {
-        let (a, b) = (now.value(it), target.value(it));
-        if a.is_some() && b.is_some() && a != b && !item_visibility(it, &get_now).hidden && seen.insert((it.store.clone(), it.offset)) {
-            locked.push((it.id.clone(), a, b));
-        }
-    }
-    Plan { changes, translated, locked }
+    Ok(s)
 }
 
-/// Field name -> (offset, size) of a store, from its items' field names.
-fn fields_of(cat: &Catalog, store: &str) -> Option<BTreeMap<String, (u32, u32)>> {
-    let m: BTreeMap<String, (u32, u32)> = cat
-        .items
-        .iter()
-        .filter(|i| i.store.as_deref() == Some(store))
-        .filter_map(|i| Some((i.field.clone()?, (i.offset?, i.size))))
+/// The .CMO of `state` on the text of `template` (a decompressed .CMO of the same BIOS version): every profile block
+/// is replaced by its store's bytes, which must have the block's size. Compressed, then checked by reading it back.
+pub fn render(cat: &Catalog, template: &[u8], state: &State) -> Result<Vec<u8>> {
+    let mut text = template.to_vec();
+    let map: BTreeMap<&str, &str> = profile_stores(cat).into_iter().map(|(store, st)| (st, store)).collect();
+    let bl = blocks(&text);
+    if bl.is_empty() {
+        bail!("the template holds no profile blocks");
+    }
+    for (name, r) in &bl {
+        let store = map.get(name.as_str()).with_context(|| format!("the template has a block {name} the catalogue does not know"))?;
+        let data = &state.stores.get(*store).with_context(|| format!("store {store} ({name}) was not read"))?.data;
+        let pairs = hex_pairs(&text, r.clone());
+        if pairs.len() != data.len() {
+            bail!("{name}: the template holds {} bytes, the store {}: the template is from another BIOS version", pairs.len(), data.len());
+        }
+        for (p, b) in pairs.iter().zip(data) {
+            let h = format!("{b:02X}");
+            text[*p..*p + 2].copy_from_slice(h.as_bytes());
+        }
+    }
+    let out = crate::efi_compress::compress(&text);
+    let back = parse(&out).context("the written .CMO does not read back")?;
+    for (name, _) in &bl {
+        let store = map[name.as_str()];
+        if back.structs.get(name) != Some(&state.stores[store].data) {
+            bail!("{name}: the written .CMO does not read back the same");
+        }
+    }
+    Ok(out)
+}
+
+/// The decompressed text of the template built into BiosTuner for this BIOS version, if there is one.
+pub fn builtin_template(bios: &str) -> Option<Vec<u8>> {
+    parse(crate::catalog::profile_template(bios)?).ok().map(|c| c.text)
+}
+
+/// Whether a template's blocks have the sizes of these stores (the same BIOS version's layout).
+pub fn template_fits(cat: &Catalog, template: &[u8], state: &State) -> bool {
+    let map: BTreeMap<&str, &str> = profile_stores(cat).into_iter().map(|(store, st)| (st, store)).collect();
+    let bl = blocks(template);
+    !bl.is_empty()
+        && bl.iter().all(|(name, r)| map.get(name.as_str()).and_then(|s| state.stores.get(*s)).is_some_and(|d| hex_pairs(template, r.clone()).len() == d.data.len()))
+}
+
+/// Shown settings of the profile's stores that differ between two states, one per store field, text fields included.
+pub fn differences(cat: &Catalog, from: &State, to: &State) -> Vec<Difference> {
+    let idx = cat.index();
+    let get_to = |id: &str| idx.get(id).and_then(|i| to.value(i));
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for it in cat.items.iter().filter(|i| in_profile(cat, i)) {
+        if item_visibility(it, &get_to).hidden {
+            continue;
+        }
+        let (a, b) = if it.kind == "string" {
+            (from.text(it), to.text(it))
+        } else {
+            (from.value(it).map(|v| label(it, v)), to.value(it).map(|v| label(it, v)))
+        };
+        if a != b && b.is_some() && seen.insert((it.store.clone(), it.offset)) {
+            out.push(Difference { id: it.id.clone(), from: a.unwrap_or_else(|| "-".into()), to: b.unwrap_or_default() });
+        }
+    }
+    out
+}
+
+/// One setting that differs: its id and both values as the BIOS screen shows them.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Difference {
+    pub id: String,
+    pub from: String,
+    pub to: String,
+}
+
+/// A number as the BIOS screen shows it: the option's name, else the number.
+pub fn label(it: &Item, v: u64) -> String {
+    it.option_values().into_iter().find(|(o, _)| *o == v).map(|(_, l)| l).unwrap_or_else(|| v.to_string())
+}
+
+/// The text to write a profile on, and where it came from: the starting profile's own text when there is one,
+/// else BiosTuner's template for this BIOS version, else the first .CMO among `others` (the chosen drive, saved
+/// profiles) whose blocks fit these stores. A template from another BIOS version never fits (block sizes differ).
+pub fn choose_template(cat: &Catalog, bios: &str, state: &State, own: Option<&[u8]>, others: &[std::path::PathBuf]) -> Result<(Vec<u8>, String)> {
+    if let Some(t) = own.filter(|t| template_fits(cat, t, state)) {
+        return Ok((t.to_vec(), "the profile it starts from".into()));
+    }
+    if let Some(t) = builtin_template(bios).filter(|t| template_fits(cat, t, state)) {
+        return Ok((t, format!("BiosTuner's template of BIOS {bios}")));
+    }
+    for p in others {
+        if let Ok(c) = std::fs::read(p).map_err(anyhow::Error::from).and_then(|b| parse(&b)) {
+            if template_fits(cat, &c.text, state) {
+                return Ok((c.text, p.display().to_string()));
+            }
+        }
+    }
+    bail!("no profile template fits BIOS {bios}: save one profile from the BIOS once (Tool > ASUS User Profile > Save to USB) and put it on the chosen drive")
+}
+
+/// .CMO files in a folder (not recursive), newest first.
+pub fn files_in(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut v: Vec<(std::time::SystemTime, std::path::PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().to_uppercase().ends_with(".CMO"))
+        .map(|e| (e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), e.path()))
         .collect();
-    (!m.is_empty()).then_some(m)
+    v.sort_by(|a, b| b.0.cmp(&a.0));
+    v.into_iter().map(|(_, p)| p).collect()
+}
+
+/// A name usable as a .CMO file name on a FAT32 drive and as the profile name the BIOS shows (up to 14 characters:
+/// letters, digits, '-', '_').
+pub fn check_name(name: &str) -> Result<()> {
+    if name.is_empty() || name.chars().count() > 14 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        bail!("a profile name is 1 to 14 letters, digits, '-' or '_'");
+    }
+    Ok(())
 }

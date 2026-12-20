@@ -1,7 +1,8 @@
 <script>
   // BIOS update: ASUS's versions for this board, download and check (SHA-256 from ASUS, capsule header, board), then
-  // one copy of the file in \BiosTuner on the firmware's EFI system partition and a restart into the BIOS, where the
-  // user selects it in ASUS EZ Flash 3 (Tool menu). Windows gives programs no way to make the firmware flash by itself.
+  // the .CAP goes, under ASUS's file name, to the drive chosen in Settings; the user flashes it with ASUS EZ Flash 3
+  // (Tool menu of the BIOS), which checks ASUS's signature. Windows gives programs no way to make the firmware flash
+  // by itself.
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
@@ -12,11 +13,12 @@
   let releases = $state(null);
   let listError = $state("");
   let status = $state(null);
-  let busy = $state("");            // version being downloaded / staged
+  let busy = $state("");            // version being downloaded / put on the drive
   let progress = $state(null);      // [done, total]
   let checked = $state(null);
   let confirm = $state(null);
   let showAll = $state(false);
+  let putPath = $state("");
   // Release notes: two lines, expanded only by clicking "more" (no size change on hover).
   let openDesc = $state({});
   let clampedDesc = $state({});
@@ -30,9 +32,10 @@
 
   const installed = $derived(info?.system?.bios ?? "");
   const vnum = (v) => Number(v);
+  const drive = $derived(status?.drive ?? info?.drive ?? null);
 
   async function loadStatus() {
-    try { status = await invoke("fw_status"); } catch (e) { status = { staged_error: String(e) }; }
+    try { status = await invoke("fw_status"); } catch (e) { status = { drive_error: String(e), on_drive: [] }; }
   }
   async function loadList() {
     listError = "";
@@ -47,30 +50,26 @@
   });
 
   async function download(r) {
-    busy = r.version; progress = null; checked = null;
+    busy = r.version; progress = null; checked = null; putPath = "";
     try { checked = await invoke("fw_download", { release: r }); } catch (e) { onerror(String(e)); }
     busy = ""; progress = null;
   }
-  async function stage() {
+  async function put() {
     const c = confirm; confirm = null;
     busy = c.version;
-    try { await invoke("fw_stage", { checked: c }); await loadStatus(); checked = null; } catch (e) { onerror(String(e)); }
+    try { putPath = await invoke("fw_put", { checked: c }); checked = null; await loadStatus(); } catch (e) { onerror(String(e)); }
     busy = "";
   }
-  async function cancel() {
-    try { await invoke("fw_cancel"); await loadStatus(); } catch (e) { onerror(String(e)); }
+  async function remove(name) {
+    try { await invoke("fw_remove", { name }); await loadStatus(); } catch (e) { onerror(String(e)); }
   }
-  const fwTarget = $derived(status?.staged?.target);
-  const staged = $derived(!!status?.staged?.version && status?.staged?.files?.some((f) => f.startsWith("\\BiosTuner\\")));
-  const stagedVersion = $derived(status?.staged?.version ?? "");
-  const stagedFile = $derived(status?.staged?.files?.find((f) => f.startsWith("\\BiosTuner\\")) ?? "");
   const shown = $derived((releases ?? []).filter((r, k) => showAll || k < 6 || r.version === installed));
   const pct = $derived(progress && progress[1] ? Math.round((100 * progress[0]) / progress[1]) : null);
 </script>
 
 <div class="page">
   <div class="pagehead">
-    <div><h1>BIOS update</h1><div class="sub">ASUS’s BIOS versions for the {info?.system?.board}, flashed with ASUS EZ Flash 3 after a restart into the BIOS</div></div>
+    <div><h1>BIOS update</h1><div class="sub">ASUS’s BIOS versions for the {info?.system?.board}, put on {drive ?? "the chosen drive"} and flashed with ASUS EZ Flash 3</div></div>
     <button class="btn" onclick={() => { loadList(); loadStatus(); }}><Icon name="restart" size={14} />Check again</button>
   </div>
 
@@ -81,41 +80,37 @@
       <div class="kv">
         <span>Settings catalogues</span><span>{info?.catalogues?.join(", ")}</span>
         <span>BitLocker</span><span>{status?.bitlocker ?? "–"}</span>
-<span title="The EFI system partition of the firmware's boot option (BootNext, else the first BootOrder option on an ESP): FAT32, which EZ Flash reads">Update file goes to</span><span title={fwTarget ? `${fwTarget.option.name} via ${fwTarget.via}` : ""}>{fwTarget ? `${fwTarget.option.description}, ${fwTarget.location}` : "–"}</span>
-        {#if status?.last}<span>Last update by the firmware</span><span class:okc={status.last.status === 0} class:badc={status.last.status !== 0}>{status.last.status_text}</span><span>When</span><span>{status.last.processed} UTC</span>{/if}
+        <span>Drive for BIOS files</span><span class:badc={!drive}>{drive ?? "choose one in Settings"}</span>
       </div>
     </section>
-    <section class="card" class:ready={staged}>
-      <h3><Icon name="restart" size={14} />Ready to flash</h3>
+    <section class="card" class:ready={status?.on_drive?.length}>
+      <h3><Icon name="download" size={14} />On {drive ?? "the drive"}</h3>
       {#if !status}
         <div class="big muted">Checking…</div>
-        <div class="note">Reading the firmware’s update state.</div>
-      {:else if staged}
-        <div class="big pend">BIOS {stagedVersion}</div>
+        <div class="note">Reading the drive.</div>
+      {:else if status.drive_error}
+        <div class="big muted">No drive</div>
+        <div class="note">{status.drive_error}</div>
+      {:else if status.on_drive.length}
+        <div class="files">
+          {#each status.on_drive as [name, size] (name)}
+            <div class="file"><span class="mono grow fname" title={name}>{name}</span><span class="muted small">{(size / 1048576).toFixed(1)} MB</span><button class="iconbtn" title="Remove it from {drive}" aria-label="Remove {name}" onclick={() => remove(name)}><Icon name="trash" size={13} /></button></div>
+          {/each}
+        </div>
         <ol class="steps">
-          <li>Restart into the BIOS (button below).</li>
-          <li>Open <b>Tool › ASUS EZ Flash 3 Utility</b>.</li>
-          <li>Choose <b>{status.staged.target?.location}</b> (the EFI partition of “{status.staged.target?.option?.description}”) and the file <b class="mono">{stagedFile}</b>.</li>
-          <li>EZ Flash checks ASUS’s signature and flashes, then switches the PC off: press the power button. Keep the power on while it flashes.</li>
+          <li>Restart into the BIOS, open <b>Tool › ASUS EZ Flash 3 Utility</b>.</li>
+          <li>Choose <b>{drive}</b> and the file. EZ Flash checks ASUS’s signature, flashes, then switches the PC off; keep the power on.</li>
         </ol>
-        <div class="acts"><button class="btn primary" onclick={() => onrestart(true)}><Icon name="restart" size={14} />Restart into the BIOS</button><button class="btn" onclick={cancel}>Remove the file</button></div>
-      {:else if status?.staged_error}
-        <div class="note">{status.staged_error}</div>
+        <div class="acts"><button class="btn primary" onclick={() => onrestart(true)}><Icon name="restart" size={14} />Restart into the BIOS</button></div>
       {:else}
-        <div class="big muted">Nothing prepared</div>
-        <div class="note">Download and check a version below; BiosTuner then puts the file where EZ Flash finds it.</div>
+        <div class="big muted">No BIOS file</div>
+        <div class="note">Download and check a version below, then put it on {drive}.</div>
       {/if}
     </section>
   </div>
 
-  {#if status?.cleanup}
-    <div class="banner info"><Icon name="check" /><div><b>BIOS {status.cleanup.installed} is installed.</b>
-      {status.cleanup.removed.length ? `Removed ${status.cleanup.removed.join(", ")}.` : "No file was left."}{#if status.cleanup.waiting} {status.cleanup.waiting}.{/if}</div></div>
-  {:else if status?.cleanup_error}
-    <div class="banner"><Icon name="warn" /><div><b>Removing the update file failed:</b> {status.cleanup_error}</div></div>
-  {/if}
-  {#if status?.staged?.elsewhere?.length || status?.staged?.old_request}
-    <div class="banner warn"><Icon name="warn" /><div><b>Left from earlier attempts:</b> {[...(status.staged.elsewhere ?? []), ...(status.staged.old_request ? ["the capsule-on-disk request in OsIndications"] : [])].join(", ")}. Preparing an update or “Remove the file” clears them.</div></div>
+  {#if putPath}
+    <div class="banner info"><Icon name="check" /><div><b>{putPath}</b> is ready for EZ Flash. A snapshot of the settings was taken first: a BIOS update sets them back to their defaults. Profiles saved under one BIOS version do not load in another, so the settings go back by hand after the update.</div></div>
   {/if}
 
   {#if checked}
@@ -129,13 +124,13 @@
       </div>
       <div class="mono small muted">{checked.sha256}</div>
       {#each checked.notes as n}<div class="small badc">{n}</div>{/each}
-      {#if ok}<div class="acts"><button class="btn primary" onclick={() => (confirm = checked)} disabled={!!busy}>Prepare for EZ Flash…</button><button class="btn ghost" onclick={() => (checked = null)}>Not now</button></div>{/if}
+      {#if ok}<div class="acts"><button class="btn primary" onclick={() => (confirm = checked)} disabled={!!busy || !drive}>Put on {drive ?? "the drive"}…</button><button class="btn ghost" onclick={() => (checked = null)}>Not now</button></div>{/if}
     </div>
   {/if}
 
   <div class="sect"><h2>Versions from ASUS</h2>{#if releases?.length > 6}<button class="link" onclick={() => (showAll = !showAll)}>{showAll ? "Show fewer" : `Show all ${releases.length}`}</button>{/if}</div>
   {#if listError}
-    <div class="banner bad"><Icon name="warn" /><div><b>ASUS’s list could not be read.</b><div class="muted">{listError}</div></div></div>
+    <div class="banner"><Icon name="warn" /><div><b>ASUS’s list could not be read.</b><div class="muted">{listError}</div></div></div>
   {:else if !releases}
     <div class="emptybox">Asking ASUS…</div>
   {:else}
@@ -148,7 +143,7 @@
             <div class="chips">
               {#if cur}<span class="chip info">installed</span>{/if}
               {#if !r.release}<span class="chip warn" title="ASUS lists it as a beta (not marked as a release)">beta</span>{/if}
-              {#if info?.catalogues?.includes(r.version)}<span class="chip ok" title="BiosTuner has the settings catalogue of this version">catalogue ready</span>{:else if vnum(r.version) > vnum(installed)}<span class="chip" title="After installing it, BiosTuner shows the settings but cannot write them until it has this version's catalogue">no catalogue yet</span>{/if}
+              {#if info?.catalogues?.includes(r.version)}<span class="chip ok" title="BiosTuner has the settings catalogue of this version">catalogue ready</span>{:else if vnum(r.version) > vnum(installed)}<span class="chip" title="After installing it, BiosTuner shows the settings but cannot write profiles until it has this version's catalogue">no catalogue yet</span>{/if}
               {#if vnum(r.version) < vnum(installed)}<span class="chip">older</span>{/if}
               <span class="muted small">{r.size}</span>
             </div>
@@ -170,16 +165,14 @@
 {#if confirm}
   <div class="scrim" role="presentation" onclick={(e) => { if (e.target === e.currentTarget) confirm = null; }}>
     <div class="dialog" role="dialog" aria-modal="true">
-      <h3>Prepare BIOS {confirm.version} for EZ Flash?</h3>
+      <h3>Put BIOS {confirm.version} on {drive}?</h3>
       <ul>
-        <li>BiosTuner saves a snapshot and a profile “Before BIOS {confirm.version}” of the current settings first.</li>
-        <li>One copy of ASUS’s file goes to \BiosTuner on {status?.staged?.target ? `${status.staged.target.location} (the EFI partition of “${status.staged.target.option.description}”)` : "the EFI system partition"}. Nothing else changes until you flash it yourself in EZ Flash; “Remove the file” undoes it, and it is removed once Windows runs on BIOS {confirm.version}.</li>
-        <li>A BIOS update sets every setting back to its default. AMD Overclocking and Setup settings come back with the profile{info?.catalogues?.includes(confirm.version) ? "" : " once BiosTuner has this version’s catalogue"}; Ai Tweaker settings (LLC, VRM, voltages) come back by loading your .CMO in the BIOS (Tool › ASUS User Profile).</li>
-        <li>If BitLocker protects the system drive, it is suspended until the next Windows restart (flashing changes what the TPM measures) and resumes by itself. Windows Hello may ask you to set up your PIN again after a BIOS update.</li>
-        <li>EZ Flash checks ASUS’s signature before flashing. Keep the PC powered until it switches itself off.</li>
+        <li>BiosTuner takes a snapshot of the settings first, then copies {confirm.cap_name || "the .CAP"} to {drive}\ and reads it back.</li>
+        <li>A BIOS update sets every setting back to its default: save a .CMO first (“Save .CMO”) and load it after the update in Tool › ASUS User Profile{info?.catalogues?.includes(confirm.version) ? "" : "; BiosTuner writes profiles for this version once it has its catalogue"}.</li>
+        <li>Flashing changes what the TPM measures: Windows Hello may ask for the PIN to be set up again{status?.bitlocker?.startsWith("on") ? "; BitLocker is on: suspend it first" : ""}.</li>
         {#if vnum(confirm.version) < vnum(installed)}<li class="badc">This is older than the installed BIOS {installed}.</li>{/if}
       </ul>
-      <div class="actions"><button class="btn" onclick={() => (confirm = null)}>Cancel</button><button class="btn primary" onclick={stage}>Prepare</button></div>
+      <div class="actions"><button class="btn" onclick={() => (confirm = null)}>Cancel</button><button class="btn primary" onclick={put}>Put on {drive}</button></div>
     </div>
   </div>
 {/if}
@@ -192,6 +185,10 @@
   .top { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .card { background: var(--panel); border: 1px solid var(--line-2); border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
   .card.ready { border-color: #6b5a3a; }
+  /* Room for one BIOS file and the EZ Flash steps, so the cards keep their height while the drive is read. */
+  .top .card { min-height: 224px; }
+  /* Long ASUS names differ only at the end (the version): cut them at the start. */
+  .fname { direction: rtl; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .card h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); display: flex; align-items: center; gap: 8px; text-transform: uppercase; letter-spacing: 0.05em; }
   .big { font-size: 22px; color: var(--strong); font-weight: 600; }
   .big.muted { color: var(--muted); font-size: 18px; }
@@ -201,6 +198,11 @@
   .kv > :nth-child(even) { text-align: right; }
   .note { font-size: 12px; color: var(--muted); line-height: 1.5; }
   .acts { display: flex; gap: 8px; margin-top: 4px; }
+  .files { display: grid; gap: 2px; }
+  .file { display: flex; align-items: center; gap: 8px; font-size: 12px; min-width: 0; }
+  .file .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .iconbtn { border: 0; background: transparent; color: var(--muted); width: 24px; height: 24px; display: grid; place-items: center; border-radius: 4px; cursor: pointer; flex: none; }
+  .iconbtn:hover { background: var(--hover); color: var(--text); }
   .steps { margin: 0; padding-left: 18px; font-size: 12px; color: var(--text); line-height: 1.6; }
   .steps b { color: var(--strong); font-weight: 600; }
   .okc { color: var(--ok) !important; }

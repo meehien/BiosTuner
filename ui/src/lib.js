@@ -46,6 +46,7 @@ export function optionsOf(item, get) {
 
 export function labelOf(item, v) {
   if (v === undefined || v === null) return "–";
+  if (typeof v === "string") return v;
   const o = (item.options ?? []).find((o) => o[0] === v);
   if (o) return o[1];
   return fmtNum(item, v);

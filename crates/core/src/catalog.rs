@@ -126,6 +126,15 @@ pub struct Catalog {
 }
 
 /// The built-in catalogues (BIOS version, JSON) of the ROG STRIX X870-I GAMING WIFI.
+/// Profile templates per BIOS version: the .CMO text of a profile saved by that version, every settings block
+/// zeroed (tools/make-profile-template.py). Profiles are written on it (cmo::render).
+pub const TEMPLATES: &[(&str, &[u8])] = &[("1805", include_bytes!("../../../catalog/1805/profile-template.cmo"))];
+
+/// The built-in profile template of this BIOS version, if there is one.
+pub fn profile_template(bios: &str) -> Option<&'static [u8]> {
+    TEMPLATES.iter().find(|(v, _)| *v == bios).map(|(_, t)| *t)
+}
+
 pub const BUILTIN: &[(&str, &str)] = &[
     ("1805", include_str!("../../../catalog/1805/catalog.json")),
     ("1817", include_str!("../../../catalog/1817/catalog.json")),

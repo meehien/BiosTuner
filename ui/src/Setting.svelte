@@ -6,9 +6,10 @@
   import Icon from "./Icon.svelte";
   import { optionsOf, labelOf, unitOf, promptOf, fmtNum, matchParts } from "./lib.js";
 
-  let { item, value, pending, get, greyed = false, onchange, query = "", path = "", onpath = null } = $props();
+  // locked: not part of a .CMO profile (or an ASUS text field without a number partner): shown only.
+  let { item, value, pending, get, greyed = false, locked = false, onchange, query = "", path = "", onpath = null } = $props();
 
-  const readonly = $derived(item.route === "readonly" || item.kind === "string" || item.kind === "password");
+  const readonly = $derived(locked || item.kind === "password");
   const shown = $derived(pending !== undefined ? pending : value);
   const opts = $derived(optionsOf(item, get));
   const seg = $derived((item.kind === "oneof" || item.kind === "check") && opts.length >= 2 && opts.length <= 3 && opts.every((o) => o.label.length <= 14) && opts.some((o) => o.value === shown));
@@ -29,6 +30,18 @@
   }
 
   function pick(v) {
+    error = "";
+    onchange(item.id, v === value ? undefined : v);
+  }
+
+  // ASUS text fields (Ai Tweaker timings): "Auto" or a whole number; the number field beside it changes with it.
+  function commitText() {
+    if (draft === null) return;
+    const t = String(draft).trim();
+    draft = null;
+    if (/^auto$/i.test(t)) { error = ""; onchange(item.id, value === "Auto" ? undefined : "Auto"); return; }
+    if (!/^\d+$/.test(t)) { error = "Auto or a whole number"; return; }
+    const v = String(Number(t));
     error = "";
     onchange(item.id, v === value ? undefined : v);
   }
@@ -54,7 +67,7 @@
   <div class="text">
     <div class="name">
       <span>{#if parts}{parts[0]}<mark>{parts[1]}</mark>{parts[2]}{:else}{promptOf(item)}{/if}</span>
-      {#if readonly}<span class="lockicon" title="The firmware does not let Windows change this: change it in the BIOS setup"><Icon name="lock" size={12} /></span>{/if}
+      {#if readonly}<span class="lockicon" title={item.kind === "string" ? "Changed in the BIOS screen only (no number field to change with it)" : "Not part of a .CMO profile: change it in the BIOS screen"}><Icon name="lock" size={12} /></span>{/if}
       {#if !isDefault && pending === undefined}<span class="chip" title="BIOS default: {labelOf(item, item.default)}">changed</span>{/if}
     </div>
     {#if path}<button class="path" onclick={onpath}>{path}</button>{/if}
@@ -67,8 +80,14 @@
   </div>
 
   <div class="ctl">
-    {#if item.kind === "string"}
-      <span class="value mono">{get.text?.(item.id) ?? ""}</span>
+    {#if item.kind === "string" && readonly}
+      <span class="value mono">{value ?? ""}</span>
+    {:else if item.kind === "string"}
+      <input class="input mono txt" disabled={greyed} aria-label={item.prompt}
+        value={draft ?? shown ?? ""}
+        oninput={(e) => (draft = e.currentTarget.value)}
+        onblur={commitText}
+        onkeydown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { draft = null; e.currentTarget.blur(); } }} />
     {:else if value === undefined}
       <span class="value muted">not readable</span>
     {:else if seg}
@@ -97,8 +116,8 @@
     <!-- One line, always there: an input error, else the value a pending change replaces, else what the BIOS greys
          out, else the numeric range or the value in W/A. -->
     <div class="hint" class:err={!!error} class:pend={!error && pending !== undefined}
-      title={pending !== undefined && !error ? `Now ${labelOf(item, value)}; the new value is used after the next restart` : greyed && !readonly ? "The BIOS greys this out with the current settings" : ""}>
-      {#if error}{error}{:else if pending !== undefined}now {labelOf(item, value)} · after restart{:else if greyed && !readonly}greyed out by the BIOS{:else if item.kind === "numeric" && value !== undefined}{#if unit === "mW" || unit === "mA"}{fmtNum(item, shown)}{:else}{range}{/if}{/if}
+      title={pending !== undefined && !error ? `Starting point: ${labelOf(item, value)}; the new value goes into the next .CMO you save` : greyed && !readonly ? "The BIOS greys this out with the current settings" : ""}>
+      {#if error}{error}{:else if pending !== undefined}was {labelOf(item, value)} · not saved{:else if greyed && !readonly}greyed out by the BIOS{:else if item.kind === "numeric" && value !== undefined}{#if unit === "mW" || unit === "mA"}{fmtNum(item, shown)}{:else}{range}{/if}{/if}
     </div>
   </div>
 
@@ -142,6 +161,7 @@
   .seg button:disabled { cursor: default; }
   .seg button:disabled.on { background: #2f3337; box-shadow: none; color: var(--text); }
   .num { display: flex; align-items: center; gap: 0; }
+  .txt { text-align: right; }
   .num .input { flex: 1; text-align: right; }
   .num:has(.unit) .input { border-top-right-radius: 0; border-bottom-right-radius: 0; }
   .unit { height: 28px; display: grid; place-items: center; padding: 0 8px; border: 1px solid var(--line-2); border-left: 0; border-radius: 0 4px 4px 0; color: var(--muted); font-size: 12px; background: var(--panel-2); }
