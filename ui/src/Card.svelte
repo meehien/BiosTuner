@@ -19,8 +19,9 @@
     {#if c.src}<span class="src" title={c.srcTip ?? ""}>{c.src}</span>{/if}
     <span class="hgap"></span>
     {#if c.open}<button class="link" onclick={c.open}>Open</button>{/if}
+    <!-- Close: its own slot at the right edge of the title row, shown while the pointer is over the card. -->
+    <button class="close" title="Remove from the overview" aria-label="Remove {c.title} from the overview" onclick={onremove}><Icon name="x" size={12} /></button>
   </h3>
-  <button class="iconbtn cclose" title="Remove from the overview" aria-label="Remove {c.title} from the overview" onclick={onremove}><Icon name="x" size={8} /></button>
 
   <div class="cbody">
     {#if c.label !== undefined}
@@ -97,8 +98,9 @@
   .grip { position: absolute; left: 1px; top: calc(var(--pad-t) + 3px); width: 12px; height: 12px; display: grid; place-items: center; color: var(--faint); cursor: grab; opacity: 0; transition: opacity 0.1s; touch-action: none; }
   .card:hover .grip { opacity: 1; }
   .grip:hover { color: var(--accent-2); }
-  .cclose { position: absolute; top: 0; right: 0; width: 14px; height: 11px; border-radius: 0 7px 0 4px; opacity: 0; transition: opacity 0.1s; z-index: 1; }
-  .card:hover .cclose, .cclose:focus-visible { opacity: 1; }
+  .close { flex: none; width: 18px; height: 18px; margin-right: -3px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); display: grid; place-items: center; cursor: pointer; padding: 0; opacity: 0; transition: opacity 0.1s; }
+  .card:hover .close, .close:focus-visible { opacity: 1; }
+  .close:hover { background: var(--hover); color: var(--text); }
   .iconbtn { border: 0; background: transparent; color: var(--muted); display: grid; place-items: center; cursor: pointer; padding: 0; }
   .iconbtn:hover { background: var(--hover); color: var(--text); }
 

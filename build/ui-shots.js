@@ -26,7 +26,7 @@ const srv = http.createServer((q, r) => {
 
 const nav = async (p, label) => { await p.click(`.side .navbtn:has-text("${label}")`); };
 const views = [
-  ["01-overview", async (p) => { await p.waitForSelector(".co .bcell"); await p.waitForSelector(".cardfoot:has-text('AMD OC Disabled')"); await p.waitForSelector(".card:has-text('47.3 W')"); if (await p.locator("text=HWiNFO").count()) throw new Error("HWiNFO still shown"); if (await p.locator("text=ryzen-smu").count()) throw new Error("ryzen-smu still shown"); }],
+  ["01-overview", async (p) => { await p.waitForSelector(".co .bcell"); await p.waitForSelector(".cardfoot:has-text('Curve Optimizer: Disabled')"); await p.waitForSelector(".card:has-text('47.3 W')"); if (await p.locator("text=HWiNFO").count()) throw new Error("HWiNFO still shown"); if (await p.locator("text=ryzen-smu").count()) throw new Error("ryzen-smu still shown"); }],
   ["02-amd-overclocking", async (p) => { await nav(p, "AMD Overclocking"); await p.waitForSelector(".subform"); }],
   ["03-pbo", async (p) => { await nav(p, "AMD Overclocking"); await p.click(".subform:has-text('Precision Boost Overdrive')"); await p.waitForSelector(".setting"); }],
   ["04-per-core-co", async (p) => {
@@ -189,13 +189,24 @@ const views = [
     await drag("memory", ...at(last + 1, 0));
     pl = await places();
     if (pl.memory[0] !== last + 1 || pl.memory[1] !== 0) throw new Error(`memory to a new row: ${pl.memory}`);
+    // The wide Curve Optimizer: while moving it, the target covers two cells and both cells it left are outlined.
+    if (cols > 1) {
+      const g = await box(".cell[data-card=co] h3"), c0 = await box(".cell[data-card=co]");
+      await p.mouse.move(g.x + 40, g.y + g.height / 2); await p.mouse.down();
+      await p.mouse.move(g.x + 70, g.y + 30, { steps: 3 }); await p.mouse.move(...at(last + 2, 0), { steps: 6 });
+      const t = await box(".target"), origins = await p.locator(".slot.origin").count();
+      await p.mouse.up();
+      if (!t || Math.abs(t.width - (2 * colW + 12)) > 3) throw new Error("two-cell target: " + JSON.stringify(t));
+      if (origins !== 2) throw new Error(`origin cells outlined: ${origins}`);
+      void c0;
+    }
     // The layout is kept for this column count.
     const o = await p.evaluate(() => window.mockOverview);
     if (JSON.stringify(o.layouts[String(cols)].memory) !== JSON.stringify([last + 1, 0])) throw new Error("not saved: " + JSON.stringify(o));
   }],
   ["23-remove-and-add-a-card", async (p) => {
     const cpu = p.locator(".cell[data-card=cpu]");
-    await cpu.hover(); await cpu.locator(".cclose").click();
+    await cpu.hover(); await cpu.locator("h3 .close").click();
     if (await p.locator(".cell[data-card=cpu]").count()) throw new Error("the CPU card is still there");
     await p.click(".addcard"); await p.click(".dialog .choice:has-text('CPU')");
     await p.waitForSelector(".cell[data-card=cpu]");
@@ -249,7 +260,7 @@ const views = [
     // Each card's footer line from the mocked BIOS, ASUS list, snapshots and profiles.
     const want = {
       bios: "Newer: 1817 beta", cpu: "Peak 47.3 W · 5.66 GHz", pbo: "Max boost 5.90 GHz · rated 5.70",
-      co: "mean −22 · range −30…0 · AMD OC Disabled", memory: "EXPO I · Ai Tweaker", snapshots: "3 differ from now",
+      co: "mean −22 · range −30…0 · AMD Overclocking Curve Optimizer: Disabled", memory: "EXPO I · Ai Tweaker", snapshots: "3 differ from now",
       profiles: "BIOS = oc200co.CMO",
     };
     for (const [id, t] of Object.entries(want)) await p.waitForSelector(`.cell[data-card=${id}] .cardfoot:has-text("${t}")`);
@@ -259,7 +270,7 @@ const views = [
     for (const x of xs) if (x[0] !== x[1] || x[2] !== x[3] || x[0] !== xs[0][0] || x[2] !== xs[0][2]) throw new Error("left edges (title, body, icon, footer) " + JSON.stringify(xs));
     // On hover the close button does not cover the Open link.
     const pbo = p.locator(".cell[data-card=pbo]"); await pbo.hover();
-    const [x, o] = [await pbo.locator(".cclose svg").boundingBox(), await pbo.locator("h3 .link").boundingBox()];
+    const [x, o] = [await pbo.locator("h3 .close svg").boundingBox(), await pbo.locator("h3 .link").boundingBox()];
     if (x.x < o.x + o.width && x.x + x.width > o.x && x.y < o.y + o.height && x.y + x.height > o.y) throw new Error("close icon over Open");
   }],
   // Layout stability: nothing may move or change size on hover, on a change, on live samples or when data arrives.
