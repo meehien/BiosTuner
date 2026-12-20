@@ -246,9 +246,38 @@ pub fn render(cat: &Catalog, template: &[u8], state: &State) -> Result<Vec<u8>> 
     Ok(out)
 }
 
-/// The decompressed text of the template built into BiosTuner for this BIOS version, if there is one.
-pub fn builtin_template(bios: &str) -> Option<Vec<u8>> {
-    parse(crate::catalog::profile_template(bios)?).ok().map(|c| c.text)
+/// The decompressed text of the profile template the catalogue carries, if it has one.
+pub fn catalogue_template(cat: &Catalog) -> Option<Vec<u8>> {
+    parse(&cat.template()?).ok().map(|c| c.text)
+}
+
+/// Whether a .CMO (compressed) can be a template for this catalogue: every block is one of the profile's stores and
+/// holds as many bytes as the catalogue says the store has.
+pub fn template_fits_catalogue(cat: &Catalog, cmo: &[u8]) -> bool {
+    let Ok(c) = parse(cmo) else { return false };
+    let map: BTreeMap<&str, &crate::catalog::Store> = cat.stores.iter().filter_map(|s| Some((s.struct_name.as_deref()?, s))).collect();
+    let bl = blocks(&c.text);
+    !bl.is_empty() && bl.iter().all(|(name, r)| map.get(name.as_str()).and_then(|s| s.size).is_some_and(|n| hex_pairs(&c.text, r.clone()).len() == n as usize))
+}
+
+/// A profile template from a .CMO saved by the BIOS: the same text with every settings block zeroed, compressed and
+/// checked by reading it back (tools/make-profile-template.py does the same in Python).
+pub fn make_template(cmo: &[u8]) -> Result<Vec<u8>> {
+    let mut text = parse(cmo)?.text;
+    let bl = blocks(&text);
+    if bl.is_empty() {
+        bail!("the .CMO holds no profile blocks");
+    }
+    for (_, r) in &bl {
+        for p in hex_pairs(&text, r.clone()) {
+            text[p..p + 2].copy_from_slice(b"00");
+        }
+    }
+    let out = crate::efi_compress::compress(&text);
+    if parse(&out)?.text != text {
+        bail!("the template does not read back the same");
+    }
+    Ok(out)
 }
 
 /// Whether a template's blocks have the sizes of these stores (the same BIOS version's layout).
@@ -295,14 +324,14 @@ pub fn label(it: &Item, v: u64) -> String {
 }
 
 /// The text to write a profile on, and where it came from: the starting profile's own text when there is one,
-/// else BiosTuner's template for this BIOS version, else the first .CMO among `others` (the chosen drive, saved
-/// profiles) whose blocks fit these stores. A template whose block sizes differ from the stores never fits.
-pub fn choose_template(cat: &Catalog, bios: &str, state: &State, own: Option<&[u8]>, others: &[std::path::PathBuf]) -> Result<(Vec<u8>, String)> {
+/// else the catalogue's profile template, else the first .CMO among `others` (the chosen drive, saved profiles)
+/// whose blocks fit these stores. A template whose block sizes differ from the stores never fits.
+pub fn choose_template(cat: &Catalog, state: &State, own: Option<&[u8]>, others: &[std::path::PathBuf]) -> Result<(Vec<u8>, String)> {
     if let Some(t) = own.filter(|t| template_fits(cat, t, state)) {
         return Ok((t.to_vec(), "the profile it starts from".into()));
     }
-    if let Some(t) = builtin_template(bios).filter(|t| template_fits(cat, t, state)) {
-        return Ok((t, format!("BiosTuner's template of BIOS {bios}")));
+    if let Some(t) = catalogue_template(cat).filter(|t| template_fits(cat, t, state)) {
+        return Ok((t, format!("the template of the BIOS {} catalogue", cat.bios)));
     }
     for p in others {
         if let Ok(c) = std::fs::read(p).map_err(anyhow::Error::from).and_then(|b| parse(&b)) {
@@ -311,7 +340,7 @@ pub fn choose_template(cat: &Catalog, bios: &str, state: &State, own: Option<&[u
             }
         }
     }
-    bail!("no profile template fits BIOS {bios}: save one profile from the BIOS once (Tool > ASUS User Profile > Save to USB) and put it on the chosen drive")
+    bail!("no profile template fits BIOS {}: save one profile from the BIOS once (Tool > ASUS User Profile > Save to USB) and put it on the chosen drive", cat.bios)
 }
 
 /// .CMO files in a folder (not recursive), newest first.

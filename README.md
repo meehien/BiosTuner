@@ -21,9 +21,12 @@ Ai Tweaker keeps some settings as text with a number next to it (DRAM timings: "
 field is editable when this plain mapping holds in the starting values; both change together. Text fields in other
 units (voltages, BCLK) are shown and kept as they are.
 
-`catalog/1805/catalog.json` describes every setting of the BIOS: its UEFI variable, offset and size, options, range,
+Each BIOS version has a settings catalogue: `catalog/<version>/catalog.json`: its UEFI variable, offset and size, options, range,
 default, menu page and the BIOS's own show/hide conditions. `tools/make-catalog.py` makes it from IFRExtractor-RS
-dumps of the BIOS image's setup modules; `tools/struct-fields-from-cmo.py` gives the field names. Reading needs
+dumps of the BIOS image's setup modules; `tools/struct-fields-from-cmo.py` gives the field names. A catalogue file
+(`BiosTuner-cli catalogue export|make`) holds a catalogue with its profile template; the app imports it (Settings), and
+an imported catalogue for the installed BIOS is used instead of the built-in one. The steps for a new BIOS version
+are in [docs/new-bios-version.md](docs/new-bios-version.md). Reading needs
 administrator rights. The app writes nothing to the firmware; the CLI's `set` writes AMD Overclocking and Setup
 settings straight into NVRAM for tests.
 
@@ -32,8 +35,9 @@ load).
 
 ## Portable
 
-Everything the app keeps (settings with the chosen drive, snapshots, saved profiles, downloaded BIOS files, the
-WebView2 profile) is in `BiosTunerData` next to the exe.
+Everything the app keeps (settings with the chosen drive and the overview's cards, snapshots, saved profiles,
+imported catalogues, downloaded BIOS files, the WebView2 profile) is in `BiosTunerData` next to the exe. Snapshots can
+move to another folder (Settings).
 
 ## Building
 

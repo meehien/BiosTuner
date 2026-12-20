@@ -95,3 +95,52 @@ mod tests {
         assert_eq!(super::utc_name(1_797_689_136), "2026-12-19_14-05-36");
     }
 }
+
+/// Moves every snapshot from `from` to `to`: each one is copied, its files compared, then removed from `from`.
+/// A snapshot whose name exists in `to` already stops the move before anything is copied.
+pub fn move_all(from: &Path, to: &Path) -> Result<usize> {
+    let names: Vec<String> = list(from).into_iter().map(|m| m.name).collect();
+    if let Some(n) = names.iter().find(|n| to.join(n).exists()) {
+        anyhow::bail!("{} holds a snapshot {n} already", to.display());
+    }
+    for n in &names {
+        let (src, dst) = (from.join(n), to.join(n));
+        std::fs::create_dir_all(&dst).with_context(|| format!("create {}", dst.display()))?;
+        for e in std::fs::read_dir(&src)? {
+            let p = e?.path();
+            let q = dst.join(p.file_name().context("file name")?);
+            std::fs::copy(&p, &q).with_context(|| format!("copy {}", p.display()))?;
+            if std::fs::read(&p)? != std::fs::read(&q)? {
+                anyhow::bail!("{} does not read back the same", q.display());
+            }
+        }
+        std::fs::remove_dir_all(&src).with_context(|| format!("remove {}", src.display()))?;
+    }
+    Ok(names.len())
+}
+
+#[cfg(test)]
+mod move_tests {
+    /// Snapshots move with their files; the old folder keeps nothing; a name taken in the new folder stops the move.
+    #[test]
+    fn move_all() {
+        let base = std::env::temp_dir().join(format!("biostuner-snap-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (a, b) = (base.join("a"), base.join("b"));
+        for n in ["2026-12-19_14-05-36", "2026-12-19_13-12-27"] {
+            std::fs::create_dir_all(a.join(n)).unwrap();
+            std::fs::write(a.join(n).join("manifest.json"), format!(r#"{{"name":"{n}","time":1,"bios":"1805","reason":"x","stores":["Setup"]}}"#)).unwrap();
+            std::fs::write(a.join(n).join("Setup.bin"), [1u8, 2, 3]).unwrap();
+        }
+        std::fs::create_dir_all(&b).unwrap();
+        assert_eq!(super::move_all(&a, &b).unwrap(), 2);
+        assert!(super::list(&a).is_empty());
+        assert_eq!(super::list(&b).len(), 2);
+        assert_eq!(std::fs::read(b.join("2026-12-19_13-12-27/Setup.bin")).unwrap(), [1, 2, 3]);
+        std::fs::create_dir_all(a.join("2026-12-19_13-12-27")).unwrap();
+        std::fs::write(a.join("2026-12-19_13-12-27/manifest.json"), r#"{"name":"2026-12-19_13-12-27","time":1,"bios":"1805","reason":"x","stores":[]}"#).unwrap();
+        assert!(super::move_all(&a, &b).is_err());
+        assert_eq!(super::list(&a).len(), 1);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+}

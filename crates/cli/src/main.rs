@@ -1,6 +1,6 @@
 //! BiosTuner-cli: the app's functions from the command line (as administrator on Windows).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use biostuner_core::apply::{Change, apply};
@@ -8,7 +8,7 @@ use biostuner_core::catalog::{Catalog, Item, Route};
 use biostuner_core::cond::item_visibility;
 use biostuner_core::nvram::{FileNvram, Nvram};
 use biostuner_core::state::State;
-use biostuner_core::{cmo, drives, firmware, live, paths, snapshot, sys};
+use biostuner_core::{catalog, cmo, drives, firmware, live, paths, snapshot, sys};
 
 const HELP: &str = "BiosTuner-cli: the BIOS settings of this PC from Windows (run as administrator)
 
@@ -23,6 +23,13 @@ const HELP: &str = "BiosTuner-cli: the BIOS settings of this PC from Windows (ru
   BiosTuner-cli live                         CPU power and clocks from Windows' counters (shown only)
   BiosTuner-cli values                       every setting's value as JSON
   BiosTuner-cli drives                       the drives a profile or a BIOS file can go to
+  BiosTuner-cli catalogue list               the settings catalogues (built in and imported) and the one in use
+  BiosTuner-cli catalogue export VER [OUT]   a catalogue file (catalogue + profile template) to import elsewhere
+  BiosTuner-cli catalogue make CATALOG.json PROFILE.CMO [OUT]
+                                             a catalogue file from make-catalog's output and a .CMO saved by that BIOS
+  BiosTuner-cli catalogue import FILE        use a catalogue file (copied into BiosTunerData/catalogues)
+  BiosTuner-cli catalogue compare A B        what differs for a profile between two catalogues (versions or files)
+  BiosTuner-cli cmo template IN.CMO OUT.cmo  a profile template: the .CMO with every settings block zeroed
   BiosTuner-cli cmo show FILE                what an ASUS .CMO profile changes against the BIOS now
   BiosTuner-cli cmo write OUT.CMO [--from FILE.CMO | --from snapshot:NAME] [ID=VALUE | ID=TEXT]...
                                              write a .CMO: the BIOS now (or the given start) with the changes;
@@ -107,8 +114,10 @@ fn run() -> Result<()> {
     let bios_opt = take_opt(&mut args, "--bios");
     let dry = flag(&mut args, "--dry-run");
     let all = flag(&mut args, "--all");
-    let cat = Catalog::for_bios(&sys::system().bios);
-    let cat = if nv_dir.is_some() { Catalog::builtin() } else { cat };
+    let system0 = sys::system();
+    let cat_dir = paths::sub("catalogues").ok();
+    let loaded = Catalog::load_for(&system0.bios, &system0.board, cat_dir.as_deref());
+    let cat = if nv_dir.is_some() { Catalog::builtin() } else { loaded.cat };
     let Some(cmd) = args.first().cloned() else {
         println!("{HELP}");
         return Ok(());
@@ -188,7 +197,7 @@ fn run() -> Result<()> {
                 println!("dry run: nothing written");
                 return Ok(());
             }
-            let rep = apply(&cat, nv.as_ref(), &biostuner_core::wmi::AsusWmi, &bios, &changes, &paths::sub("snapshots")?)?;
+            let rep = apply(&cat, nv.as_ref(), &biostuner_core::wmi::AsusWmi, &bios, &changes, &paths::snapshots_dir()?)?;
             println!("snapshot {}", rep.snapshot);
             for o in &rep.outcomes {
                 println!("{} {}: {:?} -> {} ({})", if o.ok { "ok  " } else { "FAIL" }, o.prompt, o.from, o.to, o.message);
@@ -200,10 +209,10 @@ fn run() -> Result<()> {
         "snapshot" => {
             let nv = nvram(&nv_dir)?;
             let st = State::read(&cat, nv.as_ref());
-            println!("{}", snapshot::take(&cat, &st, &paths::sub("snapshots")?, "taken by hand")?);
+            println!("{}", snapshot::take(&cat, &st, &paths::snapshots_dir()?, "taken by hand")?);
         }
         "snapshots" => {
-            for m in snapshot::list(&paths::sub("snapshots")?) {
+            for m in snapshot::list(&paths::snapshots_dir()?) {
                 println!("{}  BIOS {}  {} stores  {}", m.name, m.bios, m.stores.len(), m.reason);
             }
         }
@@ -211,7 +220,7 @@ fn run() -> Result<()> {
             let name = rest.first().context("which snapshot?")?;
             let nv = nvram(&nv_dir)?;
             let now = State::read(&cat, nv.as_ref());
-            let dir = paths::sub("snapshots")?;
+            let dir = paths::snapshots_dir()?;
             let then = snapshot::load(&cat, &dir, name)?;
             for it in &cat.items {
                 let (a, b) = (now.value(it), then.value(it));
@@ -268,7 +277,7 @@ fn run() -> Result<()> {
                 let now = State::read(&cat, nv.as_ref());
                 let (seed, own) = match from.as_deref() {
                     None => (now.clone(), None),
-                    Some(f) if f.starts_with("snapshot:") => (snapshot::load(&cat, &paths::sub("snapshots")?, &f["snapshot:".len()..])?, None),
+                    Some(f) if f.starts_with("snapshot:") => (snapshot::load(&cat, &paths::snapshots_dir()?, &f["snapshot:".len()..])?, None),
                     Some(f) => {
                         let c = cmo::parse(&std::fs::read(f)?)?;
                         let mut s = now.clone();
@@ -278,7 +287,7 @@ fn run() -> Result<()> {
                 };
                 let s = cmo::edit(&cat, &seed, &edits)?;
                 let others: Vec<PathBuf> = out.parent().map(cmo::files_in).unwrap_or_default();
-                let (template, source) = cmo::choose_template(&cat, &bios, &s, own.as_deref(), &others)?;
+                let (template, source) = cmo::choose_template(&cat, &s, own.as_deref(), &others)?;
                 let bytes = cmo::render(&cat, &template, &s)?;
                 std::fs::write(&out, &bytes)?;
                 println!("{}: {} bytes, {} edits on {}; template: {source}", out.display(), bytes.len(), edits.len(), from.as_deref().unwrap_or("the BIOS now"));
@@ -287,8 +296,65 @@ fn run() -> Result<()> {
                     println!("  {:<48} {} -> {}", it.prompt.trim(), d.from, d.to);
                 }
             }
-            _ => bail!("cmo show FILE | cmo write OUT.CMO [--from FILE.CMO|snapshot:NAME] [ID=VALUE]..."),
+            Some("template") => {
+                let (src, out) = (rest.get(1).context("which .CMO?")?, rest.get(2).context("where to write the template?")?);
+                let t = cmo::make_template(&std::fs::read(src)?)?;
+                std::fs::write(out, &t)?;
+                println!("{out}: {} bytes, every settings block zeroed", t.len());
+            }
+            _ => bail!("cmo show FILE | cmo write OUT.CMO [--from FILE.CMO|snapshot:NAME] [ID=VALUE]... | cmo template IN.CMO OUT.cmo"),
         },
+        "catalogue" => {
+            // A catalogue given as a file or a built-in version.
+            let get = |a: &str| -> Result<Catalog> {
+                if Path::new(a).is_file() {
+                    Catalog::parse(&std::fs::read_to_string(a)?)
+                } else {
+                    Catalog::builtin_for(a).with_context(|| format!("{a}: no such file and no built-in catalogue"))
+                }
+            };
+            match rest.first().map(String::as_str) {
+                Some("list") => {
+                    println!("in use: BIOS {} ({})", cat.bios, loaded.source);
+                    for a in Catalog::available(cat_dir.as_deref()) {
+                        println!("  BIOS {:<6} {:<32} {:>5} settings  template: {:<3}  {}", a.bios, a.board, a.items, if a.template { "yes" } else { "no" }, a.source);
+                    }
+                }
+                Some("export") => {
+                    let c = get(rest.get(1).context("which version?")?)?;
+                    let out = rest.get(2).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(catalog::file_name(&c)));
+                    std::fs::write(&out, c.to_file()?)?;
+                    println!("{}: BIOS {}, {} settings, template: {}", out.display(), c.bios, c.items.len(), if c.profile_template.is_some() { "yes" } else { "no" });
+                }
+                Some("make") => {
+                    let (json, tmpl) = (rest.get(1).context("which catalog.json?")?, rest.get(2).context("which .CMO or template?")?);
+                    let mut c = Catalog::parse(&std::fs::read_to_string(json)?)?;
+                    let raw = std::fs::read(tmpl)?;
+                    let t = cmo::make_template(&raw)?;
+                    if !cmo::template_fits_catalogue(&c, &t) {
+                        bail!("{tmpl}: its blocks do not have the sizes of the catalogue's stores (another BIOS layout)");
+                    }
+                    c.set_template(&t);
+                    let out = rest.get(3).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(catalog::file_name(&c)));
+                    std::fs::write(&out, c.to_file()?)?;
+                    println!("{}: BIOS {}, {} settings, template from {tmpl}", out.display(), c.bios, c.items.len());
+                }
+                Some("import") => {
+                    let file = rest.get(1).context("which catalogue file?")?;
+                    let (c, to) = Catalog::import(Path::new(file), &paths::sub("catalogues")?, &system.board)?;
+                    println!("{}: BIOS {}, {} settings{}", to.display(), c.bios, c.items.len(), if c.bios == system.bios { " (used from now on)" } else { "" });
+                }
+                Some("compare") => {
+                    let (a, b) = (get(rest.get(1).context("compare A B")?)?, get(rest.get(2).context("compare A B")?)?);
+                    let d = catalog::compare(&a, &b);
+                    println!("BIOS {} -> {}: {} differences in the profile's settings", a.bios, b.bios, d.len());
+                    for l in d {
+                        println!("  {l}");
+                    }
+                }
+                _ => bail!("catalogue list | export VERSION|FILE [OUT] | make CATALOG.json PROFILE.CMO [OUT] | import FILE | compare A B"),
+            }
+        }
         "firmware" => {
             let board = if system.board.is_empty() { cat.board.clone() } else { system.board.clone() };
             match rest.first().map(String::as_str) {

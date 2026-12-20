@@ -4,6 +4,7 @@
   // The row keeps its size whatever happens: help is two lines (expanded only by clicking "more"), and the line
   // under the control always exists and carries the range, the value being replaced or an input error.
   import Icon from "./Icon.svelte";
+  import Copy from "./Copy.svelte";
   import { optionsOf, labelOf, unitOf, promptOf, fmtNum, matchParts } from "./lib.js";
 
   // locked: not part of a .CMO profile (or an ASUS text field without a number partner): shown only.
@@ -63,12 +64,13 @@
   const range = $derived(item.kind === "numeric" && item.max !== null && item.max < 4_000_000_000 ? `${(item.min ?? 0).toLocaleString("en-GB")} – ${item.max.toLocaleString("en-GB")}${item.step > 1 ? `, step ${item.step}` : ""}` : "");
 </script>
 
-<div class="setting" class:pending={pending !== undefined} class:ro={readonly} class:grey={greyed}>
+<div class="setting copyhost" class:pending={pending !== undefined} class:ro={readonly} class:grey={greyed}>
   <div class="text">
     <div class="name">
       <span>{#if parts}{parts[0]}<mark>{parts[1]}</mark>{parts[2]}{:else}{promptOf(item)}{/if}</span>
       {#if readonly}<span class="lockicon" title={item.kind === "string" ? "Changed in the BIOS screen only (no number field to change with it)" : "Not part of a .CMO profile: change it in the BIOS screen"}><Icon name="lock" size={12} /></span>{/if}
       {#if !isDefault && pending === undefined}<span class="chip" title="BIOS default: {labelOf(item, item.default)}">changed</span>{/if}
+      <Copy text={promptOf(item)} label="Copy “{promptOf(item)}”" />
     </div>
     {#if path}<button class="path" onclick={onpath}>{path}</button>{/if}
     {#if item.help}
@@ -137,7 +139,7 @@
   .setting:hover { --rowbg: #282829; background: var(--rowbg); }
   .setting.pending::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 0 2px 2px 0; background: var(--pending); }
   .text { min-width: 0; }
-  .name { color: var(--strong); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .name { color: var(--strong); display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; min-height: 20px; }
   .ro .name { color: var(--text); }
   .grey .name { color: var(--muted); }
   .lockicon { color: var(--faint); display: grid; }
