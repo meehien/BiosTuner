@@ -1,5 +1,11 @@
 # BiosTuner features
 
+## 0.6.2 (#12)
+- Overview cards on a regular grid: one row height for every card (the tallest natural height among the cards with a
+  fixed number of lines), titles at the same place in each card, key/value lines and the Curve Optimizer bars spread
+  over the height, Profiles and pinned pages show the lines that fit and "+N more". Cards take the first free slot in
+  reading order (grid dense packing). Recomputed when the cards, the grid's width or the fonts change.
+
 ## 0.6.1 (#11)
 - Overview cards move with the pointer (press on the title, drag, release); Tauri's file-drop handler, which swallowed
   the page's drag events on Windows, is off. One close button style for the cards and the how-it-works strip, in the

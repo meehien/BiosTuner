@@ -190,6 +190,28 @@ const views = [
     if (await p.locator(".guide").count()) throw new Error("guide still shown");
     if (await p.evaluate(() => window.mockGuideHidden) !== true) throw new Error("not saved");
   }],
+  ["27-card-grid", async (p) => {
+    // The card layout's promises, at three and at two columns, with a pinned page: every card the same height, cards
+    // in a row start at the same y, titles at the same offset inside, nothing cut off or overflowing.
+    await nav(p, "Ai Tweaker"); await p.click(".subform:has-text('DRAM Timing Control')"); await p.click("button:has-text('Pin to overview')");
+    await nav(p, "Overview"); await p.waitForSelector(".cell[data-card^='form:'] .kv");
+    for (const width of [1360, 1100]) {
+      await p.setViewportSize({ width, height: 860 });
+      await p.waitForTimeout(200);
+      const m = await p.$$eval(".grid .cell", (cells) => cells.map((c) => {
+        const card = c.querySelector(".card"), r = card.getBoundingClientRect(), h3 = card.querySelector("h3").getBoundingClientRect();
+        const over = [...card.querySelectorAll(".kv, .fill, .bars, .note, .big")].some((e) => e.scrollHeight > e.clientHeight + 1 || e.getBoundingClientRect().bottom > r.bottom - 8);
+        return { id: c.dataset.card, top: Math.round(r.top), h: Math.round(r.height), title: Math.round(h3.top - r.top), over };
+      }));
+      const hs = new Set(m.map((x) => x.h)), ts = new Set(m.map((x) => x.title));
+      if (hs.size !== 1) throw new Error(`${width}: card heights ${JSON.stringify(m.map((x) => [x.id, x.h]))}`);
+      if (ts.size !== 1) throw new Error(`${width}: title offsets ${[...ts]}`);
+      const rows = [...new Set(m.map((x) => x.top))].sort((a, b) => a - b);
+      if (rows.some((t, k) => k && t - rows[k - 1] !== m[0].h + 12)) throw new Error(`${width}: row tops ${rows}`);
+      const bad = m.filter((x) => x.over).map((x) => x.id);
+      if (bad.length) throw new Error(`${width}: content cut off in ${bad}`);
+    }
+  }],
   // Layout stability: nothing may move or change size on hover, on a change, on live samples or when data arrives.
   ["19-layout-stability", async (p) => {
     // Positions in the page's content (main's scroll added back), so scrolling to reach an element is not a "move".

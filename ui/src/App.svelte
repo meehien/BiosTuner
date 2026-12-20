@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -178,17 +178,60 @@
     c.splice(after ? k + 1 : k, 0, dragId);
     saveCards(c);
   }
-  // Masonry: each card spans as many 4 px rows as its height needs, so short cards do not stretch to their row.
-  function masonry(node) {
-    const set = () => {
-      const h = node.firstElementChild?.getBoundingClientRect().height ?? 0;
-      node.style.gridRowEnd = `span ${Math.max(1, Math.ceil((h + 12) / 4))}`;
-    };
-    set();
-    const ro = new ResizeObserver(set);
-    if (node.firstElementChild) ro.observe(node.firstElementChild);
+  // Card layout (one rule set, recomputed only when the cards, the data behind their line count, the grid's width or
+  // the fonts change; live CPU values never change it):
+  //  1. Every card is one grid row tall: the row height is the tallest natural height among the cards with a fixed
+  //     number of lines (all but Profiles and pinned pages), so those cards always fit and titles line up.
+  //  2. Inside a card the lines spread over the free height (key/value rows evenly, Curve Optimizer bars grow).
+  //  3. Profiles and pinned pages show as many whole lines as the row height leaves room for, then "+N more".
+  //  4. Placement: each card in the user's order takes the first free slot in reading order (CSS grid dense
+  //     packing), so a gap left by a two-column card is filled by the next card that fits.
+  let gridEl = $state(null);
+  let rowH = $state(0);
+  let fitN = $state({});              // card id -> lines that fit (Profiles, pinned pages)
+  const VARIABLE = (id) => id === "profiles" || id.startsWith("form:");
+  function layoutCards() {
+    if (!gridEl) return;
+    gridEl.classList.add("measuring");
+    const hs = [...gridEl.querySelectorAll(".cell[data-fixed='true'] > .card")].map((c) => c.getBoundingClientRect().height);
+    gridEl.classList.remove("measuring");
+    const h = Math.ceil(Math.max(0, ...hs)) || 320;
+    if (h !== rowH) rowH = h;
+    tick().then(fitLines);
+  }
+  // Rule 3: lines that fit in each variable card's fill area, from the height of one line.
+  function fitLines() {
+    if (!gridEl) return;
+    const n = { ...fitN };
+    let changed = false;
+    for (const f of gridEl.querySelectorAll("[data-fill]")) {
+      const line = f.querySelector(".fline");
+      const pitch = line ? line.getBoundingClientRect().height + 4 : 24;
+      const k = Math.max(1, Math.floor((f.clientHeight + 4) / pitch));
+      if (n[f.dataset.fill] !== k) { n[f.dataset.fill] = k; changed = true; }
+    }
+    if (changed) fitN = n;
+  }
+  // Up to `n` lines; when more exist, one line less and a "+N more".
+  const fitList = (id, list) => {
+    const n = fitN[id] ?? 4;
+    return list.length <= n ? { shown: list, more: 0 } : { shown: list.slice(0, Math.max(0, n - 1)), more: list.length - Math.max(0, n - 1) };
+  };
+  let gridW = 0;
+  function gridWatch(node) {
+    const ro = new ResizeObserver(([e]) => {
+      const w = Math.round(e.contentRect.width);
+      if (w !== gridW) { gridW = w; layoutCards(); }
+    });
+    ro.observe(node);
+    document.fonts?.ready.then(layoutCards);
     return { destroy: () => ro.disconnect() };
   }
+  $effect(() => {
+    // The card set and what decides line counts: profiles, snapshots, the pinned pages' settings.
+    cards.join(); profiles; snaps; ready; showHidden;
+    tick().then(layoutCards);
+  });
   // A pinned page: its settings with changes first, then those not at their default, then the rest.
   function pinnedRows(fid) {
     const rank = (i) => (i.id in pending ? 0 : i.default != null && getv(i.id) !== undefined && getv(i.id) !== i.default ? 1 : 2);
@@ -547,11 +590,11 @@
               <button class="iconbtn cclose gclose" title="Hide (Settings brings it back)" aria-label="Hide the guide" onclick={() => setGuide(true)}><Icon name="x" size={14} /></button>
             </section>
           {/if}
-          <div class="grid">
+          <div class="grid" bind:this={gridEl} use:gridWatch style="--rowh:{rowH ? `${rowH}px` : 'auto'}">
             {#each cards as id (id)}
               {@const fid = id.startsWith("form:") ? id.slice(5) : null}
               {#if CARDS[id] || (fid && forms[fid])}
-              <div class="cell" class:wide={WIDE.has(id)} class:dragging={dragId === id} class:dropbefore={dropAt?.id === id && !dropAt.after} class:dropafter={dropAt?.id === id && dropAt.after} use:masonry
+              <div class="cell" class:span2={WIDE.has(id)} class:dragging={dragId === id} class:dropbefore={dropAt?.id === id && !dropAt.after} class:dropafter={dropAt?.id === id && dropAt.after} data-fixed={!VARIABLE(id)}
                 role="listitem" data-card={id}>
               <section class="card copyhost">
                 <h3 title="Drag to move" onpointerdown={(e) => cardDown(e, id)} onpointermove={cardMove} onpointerup={cardUp} onpointercancel={cardUp}>
@@ -632,16 +675,20 @@
                   {#if profiles === null}
                     <div class="note">Reading…</div>
                   {:else if profiles.length}
-                    <div class="plist">{#each profiles.slice(0, 5) as p (p.path)}<button class="pitem" class:cur={seed?.path === p.path} onclick={() => startFrom("seed_cmo", { path: p.path })} title="Start from it: its values are shown and saved"><span class="grow">{p.name}</span><span class="muted small">{p.place === "drive" ? info?.drive : "saved"} · {fmtTime(p.modified)}</span></button>{/each}</div>
+                    {@const fl = fitList("profiles", profiles)}
+                    <div class="fill plist" data-fill="profiles">{#each fl.shown as p (p.path)}<button class="pitem fline" class:cur={seed?.path === p.path} onclick={() => startFrom("seed_cmo", { path: p.path })} title="Start from it: its values are shown and saved"><span class="grow">{p.name}</span><span class="muted small">{p.place === "drive" ? info?.drive : "saved"} · {fmtTime(p.modified)}</span></button>{/each}
+                      {#if fl.more}<button class="pitem fline muted" onclick={() => go({ kind: "profiles" })}>+{fl.more} more</button>{/if}</div>
                   {:else}<div class="note">No .CMO profiles on {info?.drive ?? "the drive"} yet. “Save .CMO” writes one.</div>{/if}
                 {:else}
                   {@const rows = pinnedRows(fid)}
                   <div class="cpath small muted" title={crumbs(fid).map((f) => forms[f]?.title).join(" › ")}>{crumbs(fid).slice(0, -1).map((f) => forms[f]?.title).join(" › ") || "BIOS setup"}</div>
                   {#if rows.length}
-                    <div class="kv">
-                      {#each rows.slice(0, 6) as it (it.id)}
-                        <span title={promptOf(it)}>{promptOf(it)}</span><span class:pend={it.id in pending}>{it.kind === "string" ? values.texts[it.id] : labelOf(it, getv(it.id))}</span>
+                    {@const fl = fitList(id, rows)}
+                    <div class="fill kv kvfit" data-fill={id}>
+                      {#each fl.shown as it (it.id)}
+                        <span class="fline" title={promptOf(it)}>{promptOf(it)}</span><span class:pend={it.id in pending}>{it.kind === "string" ? values.texts[it.id] : labelOf(it, getv(it.id))}</span>
                       {/each}
+                      {#if fl.more}<button class="link fline" onclick={() => go({ kind: "form", form: fid })}>+{fl.more} more</button><span></span>{/if}
                     </div>
                   {:else}<div class="note">{childForms(fid).length} sections, {countShown(fid)} settings.</div>{/if}
                   <div class="note">{countShown(fid)} settings · {notDefault(fid)} not default{pendingUnder(fid) ? ` · ${pendingUnder(fid)} changing` : ""}</div>
@@ -650,10 +697,8 @@
               </div>
               {/if}
             {/each}
-            <div class="cell addcell" use:masonry>
-              <button class="addcard" onclick={() => (dialog = { kind: "addcard" })}><Icon name="plus" size={14} />Add a card</button>
-            </div>
           </div>
+          <button class="addcard" onclick={() => (dialog = { kind: "addcard" })}><Icon name="plus" size={14} />Add a card</button>
         </div>
 
       {:else if view.kind === "form"}
@@ -989,9 +1034,19 @@
   .sect { display: flex; align-items: baseline; gap: 12px; margin-top: 4px; }
   .sect h2 { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
 
-  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 4px; column-gap: 12px; align-items: start; }
-  .cell { position: relative; min-width: 0; }
-  .cell.wide { grid-column: span 2; }
+  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: var(--rowh); grid-auto-flow: row dense; gap: 12px; }
+  .grid.measuring { grid-auto-rows: auto; align-items: start; }
+  .grid.measuring .card { height: auto; }
+  .grid.measuring .kv { flex: none; }
+  .grid.measuring .bars, .grid.measuring .bartrack, .grid.measuring .fill { flex: none; }
+  .cell { position: relative; min-width: 0; min-height: 0; }
+  .cell > .card { height: 100%; box-sizing: border-box; overflow: hidden; }
+  /* Lines spread over the free height: key/value rows evenly, the bars grow, a list fills and is cut by whole lines. */
+  .card .kv { flex: 1; align-content: space-evenly; }
+  .card .kv.kvfit { align-content: start; grid-template-columns: minmax(0, 1fr) auto; }
+  .kvfit > span:nth-child(odd) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fill { flex: 1; min-height: 0; overflow: hidden; align-content: start; }
+  .cell.span2 { grid-column: span 2; }
   .cell.dragging { opacity: 0.4; }
   .cell.dragging .card h3 { cursor: grabbing; }
   .cell.dropbefore::before, .cell.dropafter::after { content: ""; position: absolute; top: 0; bottom: 12px; width: 2px; border-radius: 1px; background: var(--accent-2); }
@@ -1008,11 +1063,10 @@
   .card:hover .cclose, .guide:hover .cclose, .cclose:focus-visible { opacity: 1; }
   .card h3 .link { margin-right: 18px; }
   .card h3 { touch-action: none; user-select: none; }
-  .addcell { grid-column: 1 / -1; }
   .card { position: relative; }
   .cpath { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: -4px; }
   .clamp1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .addcard { width: 100%; height: 44px; display: flex; align-items: center; justify-content: center; gap: 8px; border: 1px dashed var(--line-2); border-radius: 8px; background: transparent; color: var(--faint); font-size: 12px; cursor: pointer; }
+  .addcard { width: 100%; height: 40px; flex: none; display: flex; align-items: center; justify-content: center; gap: 8px; border: 1px dashed var(--line-2); border-radius: 8px; background: transparent; color: var(--faint); font-size: 12px; cursor: pointer; }
   .addcard:hover { color: var(--text); border-color: #4a4a4a; background: var(--hover); }
   .pitem.cur { color: var(--accent-2); }
   .guide { position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel); padding: 12px 36px 12px 4px; }
@@ -1043,9 +1097,9 @@
   .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: auto; }
   .note { font-size: 12px; color: var(--muted); line-height: 1.5; }
   .note b { color: var(--text); font-weight: 600; }
-  .bars { display: grid; grid-template-columns: repeat(16, 1fr); gap: 6px; padding-top: 2px; }
+  .bars { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(16, 1fr); gap: 6px; padding-top: 2px; }
   .barcol { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; }
-  .bartrack { position: relative; width: 100%; max-width: 22px; height: 84px; background: #1d1d1d; border-radius: 3px; }
+  .bartrack { position: relative; width: 100%; max-width: 22px; flex: 1; min-height: 84px; background: #1d1d1d; border-radius: 3px; }
   .bartrack i { position: absolute; left: 3px; right: 3px; background: var(--warn); border-radius: 2px; }
   .bartrack i.neg { background: var(--accent-2); }
   .zero { position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--line-2); }
