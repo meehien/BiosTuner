@@ -81,7 +81,7 @@ window.__TAURI_INTERNALS__ = {
       case "plugin:dialog|open": {
         const o = args.options ?? {};
         if (o.directory) return "E:\\BiosTuner snapshots";
-        if ((o.filters ?? []).some((f) => f.extensions.includes("json"))) return "C:\\Users\\M\\Downloads\\rog-strix-x870-i-gaming-wifi-bios-1817-settings-catalogue.json";
+        if ((o.filters ?? []).some((f) => f.extensions.includes("json"))) return "C:\\Users\\User\\Downloads\\rog-strix-x870-i-gaming-wifi-bios-1817-settings-catalogue.json";
         return "F:\\oc200co.CMO";
       }
       case "catalogues": return [{ bios: "1805", board: "ROG STRIX X870-I GAMING WIFI", source: "built in", items: 2926, template: true }, { bios: "1817", board: "ROG STRIX X870-I GAMING WIFI", source: "built in", items: 2926, template: true }];

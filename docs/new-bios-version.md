@@ -47,15 +47,17 @@ the same fields, with the same meaning, under the other. 1805 -> 1817 gives 0 di
 
 ## 5. The profile template
 
-With 0 differences, the template of the version before fits: its blocks have the sizes of the new stores, and a
-built-in catalogue takes it by itself. When store sizes changed, save one profile in the BIOS of the new version
-(Tool › ASUS User Profile › Save to USB) and make the template from it:
+BiosTuner writes a .CMO on ASUS's own profile text, which this repository does not hold. It takes that text from a
+.CMO the owner's BIOS saved (Tool › ASUS User Profile › Save to USB): the profile a change starts from, else any
+fitting .CMO on the chosen drive or in BiosTunerData\profiles. A template must have the block sizes of the stores in
+the catalogue; with 0 differences in step 4, a profile saved by the version before still fits.
 
 ```
-cargo run -q -p biostuner-cli -- cmo template <saved>.CMO catalog/<version>/profile-template.cmo
+cargo run -q -p biostuner-cli -- cmo template <saved>.CMO <template>.cmo
 ```
 
-It zeroes every settings block, compresses the text the way ASUS does and reads it back.
+makes a template (every settings block zeroed, compressed the way ASUS does it and read back) for a private catalogue
+file (step 6).
 
 ## 6. The catalogue file
 
@@ -64,11 +66,11 @@ cargo run -q -p biostuner-cli -- catalogue make catalog/<version>/catalog.json <
 ```
 
 It checks that the template's blocks have the sizes of the catalogue's stores and writes
-rog-strix-x870-i-gaming-wifi-bios-<version>-settings-catalogue.json. `catalogue export <version>` writes the same file
-for a built-in catalogue. Import it in the app or with `BiosTuner-cli catalogue import <file>`. From the next start
+rog-strix-x870-i-gaming-wifi-bios-<version>-settings-catalogue.json, a private file because it holds ASUS's profile
+text. `catalogue export <version>` writes a built-in catalogue (without a template). Import it in the app or with `BiosTuner-cli catalogue import <file>`. From the next start
 an imported catalogue for the installed BIOS is used instead of the built-in one.
 
 ## 7. Build it in
 
-Add the version to `BUILTIN` in crates/core/src/catalog.rs (and its own template, if it has one, to `TEMPLATES`), run
-the core tests and `node build/ui-shots.js`, build and release.
+Add the version to `BUILTIN` in crates/core/src/catalog.rs, run the core tests (BIOSTUNER_TEST_CMO naming a profile
+saved by that BIOS) and `node build/ui-shots.js`, build and release.

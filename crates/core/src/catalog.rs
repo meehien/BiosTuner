@@ -127,8 +127,9 @@ pub struct Catalog {
     pub stores: Vec<Store>,
     pub forms: Vec<Form>,
     pub items: Vec<Item>,
-    /// The profile template (a .CMO with every settings block zeroed, base64) in a catalogue file; built-in
-    /// catalogues get theirs from TEMPLATES.
+    /// The profile template (a .CMO with every settings block zeroed, base64) in a catalogue file. Built-in
+    /// catalogues have none: the template is ASUS's profile text, which BiosTuner takes from a .CMO the owner's BIOS
+    /// saved (see cmo::choose_template).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_template: Option<String>,
 }
@@ -165,11 +166,6 @@ pub fn file_name(cat: &Catalog) -> String {
 }
 
 /// The built-in catalogues (BIOS version, JSON) of the ROG STRIX X870-I GAMING WIFI.
-/// Profile templates per BIOS version: the .CMO text of a profile saved by that version, every settings block
-/// zeroed (tools/make-profile-template.py). Profiles are written on it (cmo::render).
-pub const TEMPLATES: &[(&str, &[u8])] = &[("1805", include_bytes!("../../../catalog/1805/profile-template.cmo"))];
-
-
 pub const BUILTIN: &[(&str, &str)] = &[
     ("1805", include_str!("../../../catalog/1805/catalog.json")),
     ("1817", include_str!("../../../catalog/1817/catalog.json")),
@@ -189,17 +185,10 @@ impl Catalog {
         Catalog::builtin_for(BUILTIN[0].0).expect("built-in catalogue")
     }
 
-    /// The built-in catalogue of this BIOS version with its profile template: the template of the same version, else
-    /// one of another version whose every block has the size of its store in this catalogue (the same layout).
+    /// The built-in catalogue of this BIOS version (without a profile template).
     pub fn builtin_for(bios: &str) -> Option<Catalog> {
         let json = BUILTIN.iter().find(|(v, _)| *v == bios).map(|(_, j)| *j)?;
-        let mut c = Catalog::parse(json).ok()?;
-        let own = TEMPLATES.iter().find(|(v, _)| *v == bios).map(|(_, t)| *t);
-        let t = own.or_else(|| TEMPLATES.iter().map(|(_, t)| *t).find(|t| crate::cmo::template_fits_catalogue(&c, t)));
-        if let Some(t) = t {
-            c.set_template(t);
-        }
-        Some(c)
+        Catalog::parse(json).ok()
     }
 
     pub fn versions() -> Vec<&'static str> {
