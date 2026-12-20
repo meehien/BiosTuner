@@ -82,7 +82,7 @@ const views = [
     await p.waitForSelector(".seedchip:has-text('oc200co.CMO')");
   }],
   ["13-settings", async (p) => {
-    await nav(p, "Settings"); await p.waitForSelector(".row:has-text('CPU readings')"); if (await p.locator("text=ryzen-smu").count()) throw new Error("ryzen-smu still shown");
+    await nav(p, "Settings"); await p.waitForSelector(".row:has-text('Drive for profiles')"); if (await p.locator("text=CPU readings").count()) throw new Error("boilerplate row still shown");
     const sel = p.locator('select[aria-label="Drive for profiles and BIOS files"]');
     if (await sel.inputValue() !== "F:") throw new Error("drive " + await sel.inputValue());
     await sel.selectOption("C:"); await p.waitForSelector(".row .badc:has-text('C: is NTFS')");
@@ -141,6 +141,8 @@ const views = [
   ["21-pin-a-page", async (p) => {
     await nav(p, "Ai Tweaker"); await p.click(".subform:has-text('DRAM Timing Control')");
     await p.click("button:has-text('Pin to overview')"); await p.waitForSelector("button.pinbtn:has-text('Pinned')");
+    const on = await p.locator(".side .navrow.on").allTextContents();
+    if (on.length !== 1 || !on[0].includes("DRAM Timing Control")) throw new Error("highlighted in the tree: " + JSON.stringify(on));
     const o = await p.evaluate(() => window.mockOverview);
     if (!o || !o.some((c) => c.startsWith("form:"))) throw new Error("not saved: " + JSON.stringify(o));
     await nav(p, "Overview");
@@ -150,7 +152,13 @@ const views = [
   }],
   ["22-move-a-card", async (p) => {
     await p.waitForSelector(".cell[data-card=profiles] h3");
-    await p.dragAndDrop(".cell[data-card=profiles] h3", ".cell[data-card=bios]", { targetPosition: { x: 8, y: 20 } });
+    // With the pointer, as a user does: press on the title, move over the left half of the BIOS card, release.
+    const from = await p.locator(".cell[data-card=profiles] h3").boundingBox(), to = await p.locator(".cell[data-card=bios]").boundingBox();
+    await p.mouse.move(from.x + 60, from.y + from.height / 2); await p.mouse.down();
+    await p.mouse.move(from.x + 80, from.y + 30, { steps: 4 });
+    await p.mouse.move(to.x + 20, to.y + 40, { steps: 8 });
+    await p.waitForSelector(".cell[data-card=bios].dropbefore");
+    await p.mouse.up();
     await p.waitForFunction(() => window.mockOverview && window.mockOverview[0] === "profiles");
     const first = await p.locator(".grid .cell").first().getAttribute("data-card");
     if (first !== "profiles") throw new Error("first card " + first);

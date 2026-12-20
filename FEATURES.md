@@ -1,5 +1,13 @@
 # BiosTuner features
 
+## 0.6.1 (#11)
+- Overview cards move with the pointer (press on the title, drag, release); Tauri's file-drop handler, which swallowed
+  the page's drag events on Windows, is off. One close button style for the cards and the how-it-works strip, in the
+  top-right corner, shown on hover.
+- The tree highlights only the open page; the menus above it show stronger text.
+- Fewer statements: no CPU readings row and no data-folder line in Settings, a short empty changes panel, and no help
+  text that only repeats the setting's name.
+
 ## 0.6.0 (#10)
 - Overview: cards can be moved (drag by the title), removed and added again; any BIOS page can be pinned as a card
   (Pin to overview in its header) that lists its changed and non-default settings and opens it. Cards take only the

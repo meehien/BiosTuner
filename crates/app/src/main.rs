@@ -631,7 +631,9 @@ fn main() {
                 .theme(Some(tauri::Theme::Dark))
                 .visible(false)
                 .inner_size(1360.0, 860.0)
-                .min_inner_size(1080.0, 680.0);
+                .min_inner_size(1080.0, 680.0)
+                // Tauri's file-drop handler swallows the page's drag events on Windows; BiosTuner takes no dropped files.
+                .disable_drag_drop_handler();
             if let Ok(d) = &data {
                 b = b.data_directory(d.join("webview"));
             }
