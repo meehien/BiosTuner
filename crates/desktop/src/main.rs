@@ -81,7 +81,15 @@ fn main() {
     let normal: Rc<Cell<Option<(i32, i32, u32, u32)>>> = Rc::new(Cell::new(place.map(|p| (p.0, p.1, p.2, p.3))));
     let n2 = normal.clone();
     ui.window().on_winit_window_event(move |sw, ev| {
-        use winit::event::WindowEvent;
+        use winit::event::{ElementState, MouseButton, WindowEvent};
+        // The back and forward buttons of the mouse move in the history of pages.
+        if let WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } = ev {
+            match button {
+                MouseButton::Back => with_app(|a| a.back()),
+                MouseButton::Forward => with_app(|a| a.forward()),
+                _ => {}
+            }
+        }
         if matches!(ev, WindowEvent::Moved(_) | WindowEvent::Resized(_)) {
             if !sw.is_maximized() && !sw.is_minimized() {
                 let (p, s) = (sw.position(), sw.size());

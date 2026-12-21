@@ -9,6 +9,8 @@ pub fn wire(ui: &AppWindow) {
     ui.on_save_dialog(|| with_app(|a| a.open_save()));
     ui.on_toggle_changes(|| with_app(|a| a.toggle_changes()));
     ui.on_nav_go(|k| with_app(move |a| a.nav_go(&k)));
+    ui.on_nav_back(|| with_app(|a| a.back()));
+    ui.on_nav_forward(|| with_app(|a| a.forward()));
     ui.on_nav_twist(|k| with_app(move |a| a.nav_twist(&k)));
     ui.on_set_show_hidden(|v| with_app(move |a| a.set_show_hidden(v)));
     ui.on_setting_pick(|id, k| with_app(move |a| a.setting_pick(&id, k.max(0) as usize)));

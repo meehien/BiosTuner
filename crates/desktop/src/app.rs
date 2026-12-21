@@ -254,6 +254,9 @@ pub struct App {
     cols: usize,
     row_h: f32,
     scroll_token: i32,
+    /// The pages opened, oldest first, and where in it the window is (back and forward move here).
+    history: Vec<View>,
+    at: usize,
     pub now: fn() -> u64,
 }
 
@@ -404,6 +407,8 @@ impl App {
             cols: 3,
             row_h: 0.0,
             scroll_token: 0,
+            history: vec![View::Overview],
+            at: 0,
             now: crate::fmt::now,
         }
     }
@@ -835,7 +840,35 @@ impl App {
 
     // ------------------------------------------------------------------------------------------------ navigation
 
+    /// Opens a page and puts it into the history: the pages ahead of the current one are dropped, as in a browser.
     pub fn go(&mut self, v: View) {
+        if self.history.get(self.at) != Some(&v) {
+            self.history.truncate(self.at + 1);
+            self.history.push(v.clone());
+            if self.history.len() > 100 {
+                self.history.remove(0);
+            }
+            self.at = self.history.len() - 1;
+        }
+        self.show(v);
+    }
+
+    pub fn back(&mut self) {
+        if self.at > 0 {
+            self.at -= 1;
+            self.show(self.history[self.at].clone());
+        }
+    }
+
+    pub fn forward(&mut self) {
+        if self.at + 1 < self.history.len() {
+            self.at += 1;
+            self.show(self.history[self.at].clone());
+        }
+    }
+
+    /// A page of the BIOS that no longer exists (an imported catalogue) is skipped by the history's buttons.
+    fn show(&mut self, v: View) {
         if let View::Form(f) = &v {
             for c in self.crumbs(f) {
                 self.expanded.insert(c);
@@ -1545,6 +1578,8 @@ impl App {
         ui.set_view(sv(view));
         ui.set_error_text(sv(&self.load_error));
         ui.set_scroll_token(self.scroll_token);
+        ui.set_can_back(self.at > 0);
+        ui.set_can_forward(self.at + 1 < self.history.len());
         self.render_title(&ui);
         self.render_status(&ui);
         if self.cat.is_none() {

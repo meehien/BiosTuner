@@ -2,6 +2,9 @@
 
 What each version added, with the issue it came from.
 
+## 0.10.0 (#25)
+- Back and forward arrows before the search box move through the pages opened, as in a browser (#25). Alt+Left and Alt+Right work as well because the arrows are far from the keyboard, and so do the side buttons of the mouse. The history keeps up to 100 pages, and opening a page after going back drops the ones ahead so that forward always leads where the user went last.
+
 ## 0.9.2 (#24)
 - The magnifier of the search box has its handle again (#24). The handle was a second part that started with a relative move, which counted from the end of the ring once the parts were joined into one path and so ended outside the icon. A test now follows the path of every icon and checks that it stays inside its 16x16 box.
 
