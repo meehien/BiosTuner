@@ -1,5 +1,5 @@
 //! The window with the stand-in backend (src/mock.rs) on Slint's testing backend: the checks build/ui-shots.js made in
-//! Chromium for the Tauri UI, written to fail at the first broken promise. Run: cargo test -p biostuner-desktop
+//! Chromium for the Tauri UI up to 0.10, written to fail at the first broken promise. Run: cargo test -p biostuner-desktop
 //! --features mock --test ui
 
 use std::sync::Arc;

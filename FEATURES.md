@@ -2,6 +2,9 @@
 
 What each version added, with the issue it came from.
 
+## 0.11.0 (#22)
+- BiosTuner.exe is the Slint app now because the Slint app became the default (#22). The Tauri crate and the Svelte UI were removed, and since their checks ran in Node and Chromium the build image no longer has those, nor does the app folder need WebView2Loader.dll. The Slint app reads the same settings.json as the Tauri app did, which keeps the settings as they were. Only the webview folder in BiosTunerData is unused now.
+
 ## 0.10.0 (#25)
 - Back and forward arrows before the search box move through the pages opened, as in a browser (#25). Alt+Left and Alt+Right work as well because the arrows are far from the keyboard, and so do the side buttons of the mouse. The history keeps up to 100 pages, and opening a page after going back drops the ones ahead so that forward always leads where the user went last.
 

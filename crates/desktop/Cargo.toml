@@ -4,9 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-# The desktop app with a Slint UI: drawn by the program itself, without a web view.
+# The desktop app: a Slint UI drawn by the program itself.
 [[bin]]
-name = "BiosTuner-Slint"
+name = "BiosTuner"
 path = "src/main.rs"
 
 [[bin]]
