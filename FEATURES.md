@@ -2,6 +2,9 @@
 
 What each version added, with the issue it came from.
 
+## 0.9.2 (#24)
+- The magnifier of the search box has its handle again (#24). The handle was a second part that started with a relative move, which counted from the end of the ring once the parts were joined into one path and so ended outside the icon. A test now follows the path of every icon and checks that it stays inside its 16x16 box.
+
 ## 0.9.1 (#23)
 - The search lists the settings with the text in their name first, followed by those that have it only in their help (#23). Before this a match in the help came first, because its position in the name counted as -1 and so sorted before every real position.
 

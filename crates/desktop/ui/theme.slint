@@ -43,13 +43,16 @@ export component Icon inherits Path {
     in property <length> size: 16px;
     in property <color> color: C.text;
     in property <brush> fill-color: transparent;
+    in property <length> weight: 1px * size / 16px;
+    in property <bool> round;
     width: size;
     height: size;
     viewbox-width: 16;
     viewbox-height: 16;
     commands: d;
     stroke: color;
-    stroke-width: 1px * size / 16px;
+    stroke-width: weight;
+    stroke-line-cap: round ? LineCap.round : LineCap.butt;
     fill: fill-color;
 }
 
