@@ -3,9 +3,9 @@
 // draws.
 
 import { ScrollView } from "std-widgets.slint";
-import { C, Tip, Icon, TipOn } from "theme.slint";
+import { C, Tip, Dbg, Icon, TipOn, Label } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Btn, IconBtn, Link, Chip, Badge, Toggle, Seg, Select, Field } from "widgets.slint";
+import { Btn, IconBtn, Link, Chip, Badge, Toggle, Seg, Select, Field, Clamp } from "widgets.slint";
 import { Card } from "card.slint";
 import { SettingRow, CoreGrid, CopyBtn } from "setting.slint";
 import {
@@ -13,35 +13,80 @@ import {
     ReleaseRow, FileRow, CheckRow, TwoCol, DialogData, ChipData
 } from "types.slint";
 
-export { CardData, Slot, NavRow, SettingData, CoreData, SubForm, Crumb, Change, ProfileRow, SnapRow, DiffRow, FwData, ReleaseRow, FileRow, CheckRow, TwoCol, DialogData, ChipData, Tip }
+export { CardData, Slot, NavRow, SettingData, CoreData, SubForm, Crumb, Change, ProfileRow, SnapRow, DiffRow, FwData, ReleaseRow, FileRow, CheckRow, TwoCol, DialogData, ChipData, Tip, Dbg }
 export { KV, Seg as FootSeg, Bar } from "types.slint";
 
+// The head of a page: title and subtitle on the left, the page's buttons on the right, level with the bottom of the
+// title block. When both do not fit on one line (the title block keeps at least 320 px), the buttons go on a line of
+// their own below it, still right aligned (docs/ui-rules.md).
 component PageHead inherits Rectangle {
     in property <string> title;
     in property <string> sub;
     in property <bool> copyable;
     callback copy();
-    height: hl.preferred-height;
+    property <bool> side: tools.preferred-width == 0 || tools.preferred-width + 16px + 320px <= self.width;
+    property <length> head-w: side && tools.preferred-width > 0 ? self.width - tools.preferred-width - 16px : self.width;
+    height: side ? max(head.preferred-height, tools.preferred-height) : head.preferred-height + 8px + tools.preferred-height;
     hover := TouchArea { }
-    hl := HorizontalLayout {
-        spacing: 16px;
-        VerticalLayout {
-            alignment: end;
-            spacing: 2px;
-            horizontal-stretch: 1;
-            HorizontalLayout {
-                alignment: start;
-                spacing: 6px;
-                Text { text: root.title; font-size: 20px; font-weight: 600; color: C.strong; }
-                if copyable: VerticalLayout {
-                    alignment: center;
-                    CopyBtn { shown: hover.has-hover; label: "Copy “" + root.title + "”"; copy => { root.copy(); } }
-                }
+    head := VerticalLayout {
+        x: 0;
+        y: root.side ? root.height - self.preferred-height : 0;
+        width: root.head-w;
+        height: self.preferred-height;
+        spacing: 2px;
+        HorizontalLayout {
+            alignment: start;
+            spacing: 6px;
+            Label { text: root.title; font-size: 20px; font-weight: 600; color: C.strong; wrap: word-wrap; }
+            if copyable: VerticalLayout {
+                alignment: center;
+                CopyBtn { shown: hover.has-hover; label: "Copy “" + root.title + "”"; copy => { root.copy(); } }
             }
-            if sub != "": Text { text: root.sub; font-size: 12px; color: C.muted; wrap: word-wrap; }
+        }
+        if sub != "": Label { text: root.sub; font-size: 12px; color: C.muted; wrap: word-wrap; }
+    }
+    tools := HorizontalLayout {
+        x: root.width - self.preferred-width;
+        y: root.side ? root.height - self.preferred-height : head.preferred-height + 8px;
+        width: self.preferred-width;
+        height: self.preferred-height;
+        spacing: 12px;
+        @children
+    }
+}
+
+// A card of a page (the BIOS update): a header line, its content, and its buttons at the bottom right with the main one
+// last. Cards side by side take the height of the tallest one; the buttons stay at the bottom.
+component Panel inherits Rectangle {
+    in property <string> icon;
+    in property <string> title;
+    in property <color> edge: C.line2;
+    in property <brush> fill: C.panel;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: edge;
+    background: fill;
+    min-height: pl.preferred-height;
+    pl := VerticalLayout {
+        padding: 14px;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 8px;
+        if title != "": HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            if icon != "": VerticalLayout { alignment: center; Icon { d: root.icon; size: 14px; color: C.muted; } }
+            Label { text: root.title; font-size: 12px; font-weight: 600; letter-spacing: 0.6px; color: C.muted; wrap: word-wrap; }
         }
         @children
     }
+}
+
+// The buttons of a card or a dialog: at the bottom right, the main one last.
+component Actions inherits HorizontalLayout {
+    alignment: end;
+    spacing: 8px;
+    padding-top: 4px;
 }
 
 component Banner inherits Rectangle {
@@ -63,10 +108,29 @@ component Banner inherits Rectangle {
         }
         VerticalLayout {
             spacing: 2px;
-            if title != "": Text { text: root.title; font-size: 12px; font-weight: 600; color: C.strong; wrap: word-wrap; }
-            if text != "": Text { text: root.text; font-size: 12px; color: title != "" ? C.muted : C.text; wrap: word-wrap; }
+            if title != "": Label { text: root.title; font-size: 12px; font-weight: 600; color: C.strong; wrap: word-wrap; }
+            if text != "": Label { text: root.text; font-size: 12px; color: title != "" ? C.muted : C.text; wrap: word-wrap; }
         }
     }
+}
+
+// An item of the status bar: its text, clickable when it has a target.
+component StatusItem inherits Rectangle {
+    in property <string> text;
+    in property <string> tip;
+    in property <bool> warn;
+    in property <bool> pend;
+    callback clicked();
+    width: sl.preferred-width + 16px;
+    background: sta.has-hover && tip != "" ? C.hover : transparent;
+    accessible-role: button;
+    accessible-label: text;
+    sl := Label { text: root.text; font-size: 12px; color: root.warn ? C.warn : root.pend ? C.pending : sta.has-hover && root.tip != "" ? C.text : C.muted; }
+    sta := TouchArea {
+        mouse-cursor: root.tip != "" ? pointer : default;
+        clicked => { if (root.tip != "") { root.clicked(); } }
+    }
+    TipOn { tip: root.tip; hover: sta.has-hover; at-x: sta.absolute-position.x + sta.mouse-x; at-y: sta.absolute-position.y - 26px; }
 }
 
 component EmptyBox inherits Rectangle {
@@ -75,14 +139,14 @@ component EmptyBox inherits Rectangle {
     border-width: 1px;
     border-color: C.line2;
     height: et.preferred-height + 28px;
-    et := Text { x: 16px; width: parent.width - 32px; text: root.text; font-size: 12px; color: C.muted; wrap: word-wrap; }
+    et := Label { x: 16px; width: parent.width - 32px; text: root.text; font-size: 12px; color: C.muted; wrap: word-wrap; }
 }
 
 component SectHead inherits HorizontalLayout {
     in property <string> title;
     spacing: 12px;
     padding-top: 4px;
-    Text { text: root.title; font-size: 11px; font-weight: 600; letter-spacing: 0.66px; color: C.muted; vertical-alignment: center; }
+    Label { text: root.title; font-size: 11px; font-weight: 600; letter-spacing: 0.66px; color: C.muted; vertical-alignment: center; }
     @children
 }
 
@@ -104,8 +168,8 @@ component ListRow inherits Rectangle {
             horizontal-stretch: 1;
             alignment: center;
             spacing: 1px;
-            if t != "": Text { text: root.t; color: C.strong; overflow: elide; }
-            if s != "": Text { text: root.s; font-size: 12px; color: C.muted; wrap: word-wrap; }
+            if t != "": Label { text: root.t; color: C.strong; wrap: word-wrap; }
+            if s != "": Label { text: root.s; font-size: 12px; color: C.muted; wrap: word-wrap; }
         }
         @children
     }
@@ -289,9 +353,10 @@ export component AppWindow inherits Window {
 
     // ---- status bar
     in property <string> st-bios;
-    in property <bool> st-idle;
-    in property <string> st-cat;
-    in property <string> st-prof;
+    in property <string> st-warn;
+    in property <string> st-values;
+    in property <string> st-drive;
+    in property <bool> st-drive-warn;
     in property <string> st-live;
 
     // ---- dialogs
@@ -360,7 +425,7 @@ export component AppWindow inherits Window {
                 property <length> rest: root.width - 24px - search-w;
                 property <length> left-col: rest / 2 >= right-w && rest / 2 >= left-w ? rest / 2 : rest - right-w;
                 Image { x: 10px; y: 8px; width: 16px; height: 16px; source: @image-url("../icon.png"); }
-                appname := Text { x: 34px; height: 32px; vertical-alignment: center; text: "BiosTuner"; font-size: 12px; color: C.strong; }
+                appname := Label { x: 34px; height: 32px; vertical-alignment: center; text: "BiosTuner"; font-size: 12px; color: C.strong; }
                 // back and forward, as in VS Code
                 HorizontalLayout {
                     x: left-col + 12px - 8px - self.width;
@@ -398,7 +463,7 @@ export component AppWindow inherits Window {
                     border-color: search-input.has-focus ? C.accent : C.line2;
                     background: search-input.has-focus ? C.bg : #222222;
                     Icon { x: 8px; y: 5px; d: Icons.search; size: 14px; weight: 1.25px; round: true; color: search-input.has-focus ? C.text : C.muted; }
-                    Text {
+                    Label {
                         x: 28px;
                         height: parent.height;
                         vertical-alignment: center;
@@ -437,7 +502,7 @@ export component AppWindow inherits Window {
                         border-radius: 3px;
                         border-width: 1px;
                         border-color: C.line2;
-                        kbd := Text { text: "Ctrl F"; font-size: 10px; color: C.faint; }
+                        kbd := Label { text: "Ctrl F"; font-size: 10px; color: C.faint; }
                     }
                     if root.query != "": IconBtn {
                         x: parent.width - 4px - self.width;
@@ -475,7 +540,7 @@ export component AppWindow inherits Window {
                                 alignment: center;
                                 spacing: 7px;
                                 VerticalLayout { alignment: center; Icon { d: Icons.open; size: 14px; color: C.strong; } }
-                                Text { text: "Load"; font-size: 12px; color: C.strong; vertical-alignment: center; }
+                                Label { text: "Load"; font-size: 12px; color: C.strong; vertical-alignment: center; }
                             }
                             lta := TouchArea {
                                 mouse-cursor: pointer;
@@ -500,7 +565,7 @@ export component AppWindow inherits Window {
                                 alignment: center;
                                 spacing: 7px;
                                 VerticalLayout { alignment: center; Icon { d: Icons.save; size: 14px; color: root.save-enabled ? white : C.faint; } }
-                                Text { text: root.save-label; font-size: 12px; color: root.save-enabled ? white : C.faint; vertical-alignment: center; }
+                                Label { text: root.save-label; font-size: 12px; color: root.save-enabled ? white : C.faint; vertical-alignment: center; }
                             }
                             if root.pending-n > 0 && root.save-label == "Save": Badge { x: parent.width - 12px; y: -2px; n: root.pending-n; }
                             sta := TouchArea {
@@ -587,7 +652,7 @@ export component AppWindow inherits Window {
                                 accessible-label: n.label;
                                 accessible-item-selected: n.on;
                                 accessible-action-default => { if (!n.head) { root.nav-go(n.key); } }
-                                if n.head: Text {
+                                if n.head: Label {
                                     x: 8px;
                                     y: parent.height - 6px - self.preferred-height;
                                     text: n.label;
@@ -598,16 +663,19 @@ export component AppWindow inherits Window {
                                 }
                                 if n.on: Rectangle { x: 0; y: 6px; width: 2px; height: parent.height - 12px; border-radius: 1px; background: C.accent2; }
                                 if !n.head && n.depth == 0: Icon { x: 8px; y: (parent.height - 16px) / 2; d: n.icon; }
-                                if !n.head: Text {
+                                nl := Label {
                                     x: n.depth > 0 ? 10px + n.depth * 16px : 34px;
                                     width: parent.width - self.x - (n.twist ? 30px : 8px) - (n.pending > 0 ? 26px : 0);
                                     height: parent.height;
                                     vertical-alignment: center;
-                                    text: n.label;
+                                    text: n.head ? "" : n.label;
                                     font-size: n.depth > 0 ? 12px : 13px;
                                     color: n.on || n.inpath ? C.strong : n.depth > 0 ? C.muted : C.text;
                                     overflow: elide;
+                                    // The tree has a fixed width: a long name is shortened and shown whole on hover.
+                                    may-elide: true;
                                 }
+                                TipOn { tip: nl.clipped ? n.label : ""; hover: nta.has-hover; at-x: nta.absolute-position.x + nta.mouse-x; at-y: nta.absolute-position.y + parent.height + 2px; }
                                 nta := TouchArea {
                                     enabled: !n.head;
                                     mouse-cursor: n.head ? default : pointer;
@@ -639,7 +707,7 @@ export component AppWindow inherits Window {
                 main := Rectangle {
                     horizontal-stretch: 1;
                     if root.view == "loading" || root.view == "error": Rectangle {
-                        if root.view == "loading": Text { text: root.loading-text; color: C.muted; }
+                        if root.view == "loading": Label { text: root.loading-text; color: C.muted; }
                         if root.view == "error": Banner {
                             x: 28px;
                             y: 20px;
@@ -714,15 +782,15 @@ export component AppWindow inherits Window {
                                                         border-width: 1px;
                                                         border-color: #1b4f7a;
                                                         background: #1d2731;
-                                                        Text { text: i + 1; font-size: 11px; font-weight: 600; color: C.accent2; }
+                                                        Label { text: i + 1; font-size: 11px; font-weight: 600; color: C.accent2; }
                                                     }
                                                 }
                                                 VerticalLayout {
                                                     spacing: 2px;
                                                     alignment: start;
-                                                    Text { text: ["Load", "Change", "Save", "BIOS"][i]; font-size: 12px; font-weight: 600; color: C.strong; }
+                                                    Label { text: ["Load", "Change", "Save", "BIOS"][i]; font-size: 12px; font-weight: 600; color: C.strong; }
                                                     if i == 0: HorizontalLayout { alignment: start; Link { text: root.seed-label; clicked => { root.load-dialog(); } } }
-                                                    if i > 0: Text {
+                                                    if i > 0: Label {
                                                         text: ["", "menus or Ctrl F", "a .CMO to " + root.guide-drive, "Tool › ASUS User Profile › Load from USB"][i];
                                                         font-size: 12px;
                                                         color: C.muted;
@@ -758,7 +826,7 @@ export component AppWindow inherits Window {
                                     border-width: 1px;
                                     border-color: sl.origin ? #555555 : C.line2;
                                     background: sl.origin ? #ffffff06 : transparent;
-                                    if sl.fresh: Text { text: "new row"; font-size: 11px; color: C.faint; }
+                                    if sl.fresh: Label { text: "new row"; font-size: 11px; color: C.faint; }
                                 }
                                 for c in root.cards: Card {
                                     c: c;
@@ -799,7 +867,7 @@ export component AppWindow inherits Window {
                                     alignment: center;
                                     spacing: 8px;
                                     VerticalLayout { alignment: center; Icon { d: Icons.plus; size: 14px; color: ata.has-hover ? C.text : C.faint; } }
-                                    Text { text: "Add a card"; font-size: 12px; color: ata.has-hover ? C.text : C.faint; vertical-alignment: center; }
+                                    Label { text: "Add a card"; font-size: 12px; color: ata.has-hover ? C.text : C.faint; vertical-alignment: center; }
                                 }
                                 ata := TouchArea {
                                     mouse-cursor: pointer;
@@ -808,19 +876,29 @@ export component AppWindow inherits Window {
                             }
 
                             // ---------- a page of the BIOS's menus ----------
-                            if root.view == "form": HorizontalLayout {
-                                alignment: start;
-                                spacing: 4px;
-                                for cr[i] in root.crumbs: HorizontalLayout {
+                            if root.view == "form": crow := Rectangle {
+                                height: 17px;
+                                // Every crumb gets an equal share of the row at most (the separators take 14 px each).
+                                property <length> share: (self.width - 14px * max(0, root.crumbs.length - 1)) / max(1, root.crumbs.length);
+                                HorizontalLayout {
+                                    x: 0;
+                                    width: self.preferred-width;
                                     spacing: 4px;
-                                    if i > 0: VerticalLayout { alignment: center; Icon { d: Icons.chevron; size: 10px; color: C.faint; } }
-                                    Text {
-                                        text: cr.title;
-                                        font-size: 12px;
-                                        color: i == root.crumbs.length - 1 ? C.text : cta2.has-hover ? C.text : C.muted;
-                                        cta2 := TouchArea {
-                                            mouse-cursor: i == root.crumbs.length - 1 ? default : pointer;
-                                            clicked => { root.crumb(cr.key); }
+                                    for cr[i] in root.crumbs: HorizontalLayout {
+                                        spacing: 4px;
+                                        if i > 0: VerticalLayout { alignment: center; Icon { d: Icons.chevron; size: 10px; color: C.faint; } }
+                                        crumbl := Label {
+                                            width: min(self.preferred-width, crow.share);
+                                            text: cr.title;
+                                            font-size: 12px;
+                                            overflow: elide;
+                                            may-elide: true;
+                                            color: i == root.crumbs.length - 1 ? C.text : cta2.has-hover ? C.text : C.muted;
+                                            cta2 := TouchArea {
+                                                mouse-cursor: i == root.crumbs.length - 1 ? default : pointer;
+                                                clicked => { root.crumb(cr.key); }
+                                            }
+                                            TipOn { tip: crumbl.clipped ? cr.title : ""; hover: cta2.has-hover; at-x: cta2.absolute-position.x + cta2.mouse-x; at-y: cta2.absolute-position.y + 20px; }
                                         }
                                     }
                                 }
@@ -870,41 +948,51 @@ export component AppWindow inherits Window {
                                     }
                                 }
                             }
-                            if root.view == "form" && root.subforms.length > 0: sfg := Rectangle {
+                            if root.view == "form" && root.subforms.length > 0: sfg := VerticalLayout {
+                                // Columns of at least 280 px; every row as tall as its tallest tile (docs/ui-rules.md).
                                 property <int> cols: max(1, floor((self.width + 8px) / (280px + 8px)));
-                                property <length> cw: (self.width - (cols - 1) * 8px) / cols;
-                                height: ceil(root.subforms.length / cols) * (58px + 8px) - 8px;
-                                for f[i] in root.subforms: Rectangle {
-                                    x: mod(i, sfg.cols) * (sfg.cw + 8px);
-                                    y: floor(i / sfg.cols) * (58px + 8px);
-                                    width: sfg.cw;
-                                    height: 58px;
-                                    border-radius: 6px;
-                                    border-width: 1px;
-                                    border-color: fta.has-hover ? #4a4a4a : C.line2;
-                                    background: fta.has-hover ? C.hover : C.panel;
-                                    accessible-role: button;
-                                    accessible-label: f.title;
-                                    accessible-action-default => { root.nav-go(f.key); }
-                                    Icon { x: 12px; y: (parent.height - 16px) / 2; d: Icons.folder; color: fta.has-hover ? C.text : C.muted; }
-                                    Text { x: 40px; y: 11px; width: parent.width - 70px; text: f.title; color: C.strong; overflow: elide; }
-                                    HorizontalLayout {
-                                        x: 40px;
-                                        y: 31px;
-                                        alignment: start;
-                                        Text { text: f.count; font-size: 12px; color: C.muted; }
-                                        if f.pend != "": Text { text: " · " + f.pend; font-size: 12px; color: C.pending; }
-                                    }
-                                    Icon { x: parent.width - 24px; y: (parent.height - 12px) / 2; d: Icons.chevron; size: 12px; color: C.muted; }
-                                    fta := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.nav-go(f.key); }
+                                spacing: 8px;
+                                for r in ceil(root.subforms.length / sfg.cols): HorizontalLayout {
+                                    spacing: 8px;
+                                    for c in sfg.cols: Rectangle {
+                                        property <int> i: r * sfg.cols + c;
+                                        property <SubForm> f: i < root.subforms.length ? root.subforms[i] : { key: "", title: "", count: "", pend: "" };
+                                        horizontal-stretch: 1;
+                                        preferred-width: 1px;
+                                        min-height: tl.preferred-height;
+                                        border-radius: 6px;
+                                        border-width: f.key != "" ? 1px : 0;
+                                        border-color: fta.has-hover ? #4a4a4a : C.line2;
+                                        background: f.key == "" ? transparent : fta.has-hover ? C.hover : C.panel;
+                                        accessible-role: button;
+                                        accessible-label: f.title;
+                                        accessible-action-default => { if (f.key != "") { root.nav-go(f.key); } }
+                                        if f.key != "": Icon { x: 12px; y: (parent.height - 16px) / 2; d: Icons.folder; color: fta.has-hover ? C.text : C.muted; }
+                                        if f.key != "": Icon { x: parent.width - 24px; y: (parent.height - 12px) / 2; d: Icons.chevron; size: 12px; color: C.muted; }
+                                        tl := VerticalLayout {
+                                            x: 40px;
+                                            width: parent.width - 40px - 32px;
+                                            padding-top: 10px;
+                                            padding-bottom: 10px;
+                                            spacing: 2px;
+                                            Label { text: f.title; color: C.strong; wrap: word-wrap; }
+                                            HorizontalLayout {
+                                                alignment: start;
+                                                Label { text: f.count; font-size: 12px; color: C.muted; }
+                                                if f.pend != "": Label { text: " · " + f.pend; font-size: 12px; color: C.pending; }
+                                            }
+                                        }
+                                        fta := TouchArea {
+                                            enabled: f.key != "";
+                                            mouse-cursor: f.key != "" ? pointer : default;
+                                            clicked => { root.nav-go(f.key); }
+                                        }
                                     }
                                 }
                             }
                             if root.view == "form" && root.percore: SectHead {
                                 title: "PER CORE";
-                                Text {
+                                Label {
                                     text: "Negative: lower voltage-frequency curve. Applies when Curve Optimizer = Per Core.";
                                     font-size: 12px;
                                     color: C.muted;
@@ -954,65 +1042,40 @@ export component AppWindow inherits Window {
                             }
                             if root.view == "firmware": HorizontalLayout {
                                 spacing: 12px;
-                                min-height: 224px;
-                                Rectangle {
+                                Panel {
                                     // Two equal columns, whatever their text.
                                     horizontal-stretch: 1;
                                     preferred-width: 1px;
-                                    border-radius: 8px;
-                                    border-width: 1px;
-                                    border-color: C.line2;
-                                    background: C.panel;
-                                    VerticalLayout {
-                                        padding: 14px;
-                                        padding-left: 16px;
-                                        padding-right: 16px;
-                                        spacing: 8px;
-                                        alignment: start;
-                                        HorizontalLayout {
-                                            spacing: 8px;
-                                            alignment: start;
-                                            VerticalLayout { alignment: center; Icon { d: Icons.chip; size: 14px; color: C.muted; } }
-                                            Text { text: "INSTALLED"; font-size: 12px; font-weight: 600; letter-spacing: 0.6px; color: C.muted; }
-                                        }
-                                        Text { text: "BIOS " + root.fw.installed; font-size: 22px; font-weight: 600; color: C.strong; }
-                                        for kv in root.fw.kv: HorizontalLayout {
-                                            spacing: 16px;
-                                            Text { text: kv.a; font-size: 12px; color: C.muted; }
-                                            Text { text: kv.b; font-size: 12px; color: kv.b == "choose one in Settings" ? C.bad : C.text; horizontal-alignment: right; horizontal-stretch: 1; wrap: word-wrap; }
-                                        }
+                                    icon: Icons.chip;
+                                    title: "INSTALLED";
+                                    Label { text: "BIOS " + root.fw.installed; font-size: 22px; font-weight: 600; color: C.strong; }
+                                    for kv in root.fw.kv: HorizontalLayout {
+                                        spacing: 16px;
+                                        Label { text: kv.a; font-size: 12px; color: C.muted; }
+                                        Label { text: kv.b; font-size: 12px; color: kv.b == "choose one in Settings" ? C.bad : C.text; horizontal-alignment: right; horizontal-stretch: 1; wrap: word-wrap; }
                                     }
+                                    Rectangle { vertical-stretch: 1; }
                                 }
-                                Rectangle {
+                                Panel {
                                     horizontal-stretch: 1;
                                     preferred-width: 1px;
-                                    border-radius: 8px;
-                                    border-width: 1px;
-                                    border-color: root.fw.state == "files" ? #6b5a3a : C.line2;
-                                    background: C.panel;
-                                    VerticalLayout {
-                                        padding: 14px;
-                                        padding-left: 16px;
-                                        padding-right: 16px;
+                                    icon: Icons.download;
+                                    title: "ON " + root.fw.drive;
+                                    edge: root.fw.state == "files" ? #6b5a3a : C.line2;
+                                    if root.fw.state != "files": Label {
+                                        text: root.fw.state == "checking" ? "Checking…" : root.fw.state == "error" ? "No drive" : "No BIOS file";
+                                        font-size: 18px;
+                                        font-weight: 600;
+                                        color: C.muted;
+                                    }
+                                    if root.fw.state != "files": Label { text: root.fw.state-text; font-size: 12px; color: C.muted; wrap: word-wrap; }
+                                    for f in root.fw.files: HorizontalLayout {
                                         spacing: 8px;
-                                        alignment: start;
-                                        HorizontalLayout {
-                                            spacing: 8px;
-                                            alignment: start;
-                                            VerticalLayout { alignment: center; Icon { d: Icons.download; size: 14px; color: C.muted; } }
-                                            Text { text: "ON " + root.fw.drive; font-size: 12px; font-weight: 600; letter-spacing: 0.6px; color: C.muted; }
-                                        }
-                                        if root.fw.state != "files": Text {
-                                            text: root.fw.state == "checking" ? "Checking…" : root.fw.state == "error" ? "No drive" : "No BIOS file";
-                                            font-size: 18px;
-                                            font-weight: 600;
-                                            color: C.muted;
-                                        }
-                                        if root.fw.state != "files": Text { text: root.fw.state-text; font-size: 12px; color: C.muted; wrap: word-wrap; }
-                                        for f in root.fw.files: HorizontalLayout {
-                                            spacing: 8px;
-                                            Text { text: f.short; font-family: C.mono; font-size: 12px; color: C.text; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
-                                            Text { text: f.size; font-size: 12px; color: C.muted; vertical-alignment: center; }
+                                        // A file name is shown whole: it wraps at its hyphens.
+                                        Label { text: f.name; font-family: C.mono; font-size: 12px; color: C.text; horizontal-stretch: 1; wrap: word-wrap; vertical-alignment: center; }
+                                        Label { text: f.size; font-size: 12px; color: C.muted; vertical-alignment: center; }
+                                        VerticalLayout {
+                                            alignment: center;
                                             IconBtn {
                                                 size: 24px;
                                                 icon-size: 13px;
@@ -1022,22 +1085,22 @@ export component AppWindow inherits Window {
                                                 clicked => { root.fw-remove(f.name); }
                                             }
                                         }
-                                        if root.fw.state == "files": Text {
-                                            text: "1. Restart into the BIOS, open Tool › ASUS EZ Flash 3 Utility.";
-                                            font-size: 12px;
-                                            color: C.text;
-                                            wrap: word-wrap;
-                                        }
-                                        if root.fw.state == "files": Text {
-                                            text: "2. Choose " + root.fw.drive + " and the file. EZ Flash checks ASUS’s signature, flashes, then switches the PC off; keep the power on.";
-                                            font-size: 12px;
-                                            color: C.text;
-                                            wrap: word-wrap;
-                                        }
-                                        if root.fw.state == "files": HorizontalLayout {
-                                            alignment: start;
-                                            Btn { kind: "primary"; icon: Icons.restart; text: "Restart into the BIOS"; clicked => { root.fw-restart(); } }
-                                        }
+                                    }
+                                    if root.fw.state == "files": Label {
+                                        text: "1. Restart into the BIOS, open Tool › ASUS EZ Flash 3 Utility.";
+                                        font-size: 12px;
+                                        color: C.text;
+                                        wrap: word-wrap;
+                                    }
+                                    if root.fw.state == "files": Label {
+                                        text: "2. Choose " + root.fw.drive + " and the file. EZ Flash checks ASUS’s signature, flashes, then switches the PC off; keep the power on.";
+                                        font-size: 12px;
+                                        color: C.text;
+                                        wrap: word-wrap;
+                                    }
+                                    Rectangle { vertical-stretch: 1; }
+                                    if root.fw.state == "files": Actions {
+                                        Btn { kind: "primary"; icon: Icons.restart; text: "Restart into the BIOS"; clicked => { root.fw-restart(); } }
                                     }
                                 }
                             }
@@ -1045,40 +1108,22 @@ export component AppWindow inherits Window {
                                 kind: "ok";
                                 text: "Written: " + root.fw.put-path + ". The update resets all settings; snapshot taken. Save a .CMO before updating.";
                             }
-                            if root.view == "firmware" && root.fw.checked: Rectangle {
-                                border-radius: 8px;
-                                border-width: 1px;
-                                border-color: root.fw.checked-ok ? #2f6b45 : #7a2525;
-                                background: root.fw.checked-ok ? #1e2620 : #2a1d1d;
-                                height: chl.preferred-height;
-                                chl := VerticalLayout {
-                                    padding: 12px;
-                                    padding-left: 16px;
-                                    padding-right: 16px;
+                            if root.view == "firmware" && root.fw.checked: Panel {
+                                icon: root.fw.checked-ok ? Icons.check : Icons.warn;
+                                title: root.fw.checked-title;
+                                edge: root.fw.checked-ok ? #2f6b45 : #7a2525;
+                                fill: root.fw.checked-ok ? #1e2620 : #2a1d1d;
+                                // One check per line.
+                                for ck in root.fw.checks: HorizontalLayout {
                                     spacing: 6px;
-                                    HorizontalLayout {
-                                        spacing: 8px;
-                                        alignment: start;
-                                        VerticalLayout { alignment: center; Icon { d: root.fw.checked-ok ? Icons.check : Icons.warn; color: root.fw.checked-ok ? C.ok : C.bad; } }
-                                        Text { text: root.fw.checked-title; font-weight: 600; color: C.strong; }
-                                    }
-                                    HorizontalLayout {
-                                        spacing: 16px;
-                                        alignment: start;
-                                        for ck in root.fw.checks: HorizontalLayout {
-                                            spacing: 4px;
-                                            VerticalLayout { alignment: center; Icon { d: ck.ok ? Icons.check : Icons.x; size: 12px; color: ck.ok ? C.ok : C.bad; } }
-                                            Text { text: ck.t; font-size: 12px; color: ck.ok ? C.ok : C.bad; }
-                                        }
-                                    }
-                                    Text { text: root.fw.sha; font-family: C.mono; font-size: 12px; color: C.muted; overflow: elide; }
-                                    for n in root.fw.notes: Text { text: n; font-size: 12px; color: C.bad; wrap: word-wrap; }
-                                    if root.fw.checked-ok: HorizontalLayout {
-                                        spacing: 8px;
-                                        alignment: start;
-                                        Btn { kind: "primary"; text: "Put on " + root.fw.drive + "…"; enabled: root.fw.can-put; clicked => { root.fw-put(); } }
-                                        Btn { kind: "ghost"; text: "Not now"; clicked => { root.fw-not-now(); } }
-                                    }
+                                    VerticalLayout { alignment: start; padding-top: 2px; Icon { d: ck.ok ? Icons.check : Icons.x; size: 12px; color: ck.ok ? C.ok : C.bad; } }
+                                    Label { text: ck.t; font-size: 12px; color: ck.ok ? C.ok : C.bad; wrap: word-wrap; horizontal-stretch: 1; }
+                                }
+                                Label { text: "SHA-256 " + root.fw.sha; font-family: C.mono; font-size: 12px; color: C.muted; wrap: char-wrap; }
+                                for n in root.fw.notes: Label { text: n; font-size: 12px; color: C.bad; wrap: word-wrap; }
+                                if root.fw.checked-ok: Actions {
+                                    Btn { kind: "ghost"; text: "Not now"; clicked => { root.fw-not-now(); } }
+                                    Btn { kind: "primary"; text: "Put on " + root.fw.drive + "…"; enabled: root.fw.can-put; clicked => { root.fw-put(); } }
                                 }
                             }
                             if root.view == "firmware": SectHead {
@@ -1100,8 +1145,8 @@ export component AppWindow inherits Window {
                                         VerticalLayout {
                                             width: 86px;
                                             alignment: center;
-                                            Text { text: r.version; font-size: 15px; font-weight: 600; color: C.strong; }
-                                            Text { text: r.date; font-size: 12px; color: C.muted; }
+                                            Label { text: r.version; font-size: 15px; font-weight: 600; color: C.strong; }
+                                            Label { text: r.date; font-size: 12px; color: C.muted; }
                                         }
                                         VerticalLayout {
                                             horizontal-stretch: 1;
@@ -1111,35 +1156,19 @@ export component AppWindow inherits Window {
                                                 spacing: 6px;
                                                 alignment: start;
                                                 for ch in r.chips: Chip { text: ch.t; kind: ch.kind; tip: ch.tip; }
-                                                Text { text: r.size; font-size: 12px; color: C.muted; vertical-alignment: center; }
+                                                Label { text: r.size; font-size: 12px; color: C.muted; vertical-alignment: center; }
                                             }
-                                            Rectangle {
-                                                height: r.desc-open ? dfull.preferred-height : min(dfull.preferred-height, 36px);
-                                                dfull := Text { width: parent.width; text: r.desc; wrap: word-wrap; font-size: 12px; visible: false; }
-                                                Text {
-                                                    width: parent.width;
-                                                    height: parent.height;
-                                                    text: r.desc;
-                                                    wrap: word-wrap;
-                                                    overflow: elide;
-                                                    font-size: 12px;
-                                                    color: C.muted;
-                                                    vertical-alignment: top;
-                                                }
-                                                if dfull.preferred-height > 37px: Link {
-                                                    x: parent.width - self.preferred-width;
-                                                    y: parent.height - 16px;
-                                                    text: r.desc-open ? "less" : "more";
-                                                    font-size: 11px;
-                                                    clicked => { root.fw-desc(r.version); }
-                                                }
+                                            Clamp {
+                                                text: r.desc;
+                                                open: r.desc-open;
+                                                toggle => { root.fw-desc(r.version); }
                                             }
                                         }
                                         if r.busy: VerticalLayout {
                                             width: 150px;
                                             alignment: center;
                                             spacing: 4px;
-                                            Text { text: r.pct; font-size: 12px; color: C.muted; horizontal-alignment: right; }
+                                            Label { text: r.pct; font-size: 12px; color: C.muted; horizontal-alignment: right; }
                                             Rectangle {
                                                 height: 4px;
                                                 border-radius: 2px;
@@ -1155,7 +1184,7 @@ export component AppWindow inherits Window {
                                     if i < root.fw.releases.length - 1: Rectangle { y: parent.height - 1px; height: 1px; background: C.line; }
                                 }
                             }
-                            if root.view == "firmware": Text {
+                            if root.view == "firmware": Label {
                                 text: "Recovery: BIOS FlashBack (rear I/O button) flashes from a USB drive without a working BIOS. File name: BIOSRenamer.";
                                 font-size: 12px;
                                 color: C.muted;
@@ -1206,7 +1235,7 @@ export component AppWindow inherits Window {
                                 padding-left: 2px;
                                 padding-right: 2px;
                                 VerticalLayout { alignment: center; Icon { d: Icons.folder; size: 13px; color: C.muted; } }
-                                Text { text: root.snap-dir; font-family: C.mono; font-size: 12px; color: C.text; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
+                                Label { text: root.snap-dir; font-family: C.mono; font-size: 12px; color: C.text; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
                                 Link { text: "Change…"; vertical-alignment: center; clicked => { root.snap-dir-change(); } }
                                 Link { text: "Open"; vertical-alignment: center; clicked => { root.open-folder("snapshots"); } }
                             }
@@ -1230,19 +1259,19 @@ export component AppWindow inherits Window {
                                             padding-right: 12px;
                                             padding-bottom: 10px;
                                             spacing: 3px;
-                                            if s.diff.length == 0: Text { text: "The same as now."; font-size: 12px; color: C.muted; }
+                                            if s.diff.length == 0: Label { text: "The same as now."; font-size: 12px; color: C.muted; }
                                             for d in s.diff: HorizontalLayout {
                                                 spacing: 8px;
-                                                HorizontalLayout {
+                                                VerticalLayout {
                                                     horizontal-stretch: 1;
-                                                    spacing: 6px;
-                                                    Text { text: d.name; font-size: 12px; color: C.text; overflow: elide; }
-                                                    Text { text: d.path; font-size: 12px; color: C.muted; overflow: elide; horizontal-stretch: 1; }
+                                                    Label { text: d.name; font-size: 12px; color: C.text; wrap: word-wrap; }
+                                                    Label { text: d.path; font-size: 11px; color: C.muted; wrap: word-wrap; }
                                                 }
-                                                Text { text: d.from; font-family: C.mono; font-size: 12px; color: C.faint; }
-                                                VerticalLayout { alignment: center; Icon { d: Icons.chevron; size: 10px; color: C.faint; } }
-                                                Text { text: d.to; font-family: C.mono; font-size: 12px; color: C.faint; }
-                                                if d.locked: VerticalLayout { alignment: center; Icon { d: Icons.lock; size: 11px; color: C.faint; } }
+                                                // Values and marks align with the first line of the name.
+                                                VerticalLayout { alignment: start; Label { text: d.from; font-family: C.mono; font-size: 12px; color: C.faint; } }
+                                                VerticalLayout { alignment: start; padding-top: 3px; Icon { d: Icons.chevron; size: 10px; color: C.faint; } }
+                                                VerticalLayout { alignment: start; Label { text: d.to; font-family: C.mono; font-size: 12px; color: C.faint; } }
+                                                if d.locked: VerticalLayout { alignment: start; padding-top: 2px; Icon { d: Icons.lock; size: 11px; color: C.faint; } }
                                             }
                                         }
                                     }
@@ -1271,7 +1300,7 @@ export component AppWindow inherits Window {
                                 if root.drive-warn != "": ListRow { s: root.drive-warn; }
                                 ListRow {
                                     t: "Snapshots folder";
-                                    s: "Existing snapshots are moved. " + root.snap-dir;
+                                    s: "Existing snapshots are moved.\n" + root.snap-dir;
                                     if root.snap-custom: VerticalLayout { alignment: center; Btn { text: "Default"; tip: "Move the snapshots back to BiosTunerData\\snapshots"; clicked => { root.snap-dir-default(); } } }
                                     VerticalLayout { alignment: center; Btn { icon: Icons.folder; text: "Change…"; clicked => { root.snap-dir-change(); } } }
                                 }
@@ -1311,7 +1340,7 @@ export component AppWindow inherits Window {
                             padding-bottom: 10px;
                             spacing: 8px;
                             alignment: start;
-                            Text { text: "CHANGES"; font-size: 11px; font-weight: 600; letter-spacing: 0.66px; color: C.muted; vertical-alignment: center; }
+                            Label { text: "CHANGES"; font-size: 11px; font-weight: 600; letter-spacing: 0.66px; color: C.muted; vertical-alignment: center; }
                             if root.pending-n > 0: Badge { n: root.pending-n; }
                         }
                         if root.saved-title != "": Rectangle {
@@ -1333,8 +1362,8 @@ export component AppWindow inherits Window {
                                         VerticalLayout { alignment: start; Icon { d: Icons.check; color: C.ok; } }
                                         VerticalLayout {
                                             spacing: 2px;
-                                            Text { text: root.saved-title; font-size: 12px; font-weight: 600; color: C.strong; wrap: word-wrap; }
-                                            Text { text: root.saved-text; font-size: 12px; color: C.text; wrap: word-wrap; }
+                                            Label { text: root.saved-title; font-size: 12px; font-weight: 600; color: C.strong; wrap: word-wrap; }
+                                            Label { text: root.saved-text; font-size: 12px; color: C.text; wrap: word-wrap; }
                                         }
                                     }
                                 }
@@ -1359,17 +1388,17 @@ export component AppWindow inherits Window {
                                         VerticalLayout {
                                             horizontal-stretch: 1;
                                             spacing: 0;
-                                            Text {
+                                            Label {
                                                 text: ch.name;
                                                 font-size: 12px;
                                                 color: C.strong;
-                                                overflow: elide;
+                                                wrap: word-wrap;
                                                 TouchArea {
                                                     mouse-cursor: pointer;
                                                     clicked => { root.change-go(ch.id); }
                                                 }
                                             }
-                                            Text { text: ch.path; font-size: 11px; color: C.muted; overflow: elide; }
+                                            Label { text: ch.path; font-size: 11px; color: C.muted; wrap: word-wrap; }
                                             HorizontalLayout {
                                                 padding-top: 4px;
                                                 spacing: 6px;
@@ -1377,11 +1406,11 @@ export component AppWindow inherits Window {
                                                 Rectangle {
                                                     width: min(fromt.preferred-width, 110px);
                                                     height: fromt.preferred-height;
-                                                    fromt := Text { width: parent.width; text: ch.from; font-family: C.mono; font-size: 12px; color: C.muted; overflow: elide; }
+                                                    fromt := Label { width: parent.width; text: ch.from; font-family: C.mono; font-size: 12px; color: C.muted; overflow: elide; }
                                                     Rectangle { y: parent.height / 2; height: 1px; background: #555555; }
                                                 }
                                                 VerticalLayout { alignment: center; Icon { d: Icons.chevron; size: 10px; color: C.faint; } }
-                                                Text { text: ch.to; font-family: C.mono; font-size: 12px; color: C.pending; overflow: elide; }
+                                                Label { text: ch.to; font-family: C.mono; font-size: 12px; color: C.pending; overflow: elide; }
                                             }
                                         }
                                         VerticalLayout {
@@ -1399,7 +1428,7 @@ export component AppWindow inherits Window {
                                     spacing: 10px;
                                     alignment: start;
                                     HorizontalLayout { alignment: center; Icon { d: Icons.sliders; size: 28px; color: C.faint; } }
-                                    Text { text: "No changes."; font-size: 12px; color: C.muted; horizontal-alignment: center; }
+                                    Label { text: "No changes."; font-size: 12px; color: C.muted; horizontal-alignment: center; }
                                 }
                             }
                         }
@@ -1420,26 +1449,30 @@ export component AppWindow inherits Window {
             }
 
             // ================= status bar =================
+            // What can change while the app runs: where the values come from, the drive, the changes not saved and
+            // the CPU; a warning only when something is wrong. Items with a target open it when clicked.
             Rectangle {
                 height: 22px;
                 background: C.side;
                 Rectangle { y: 0; height: 1px; background: C.line; }
                 HorizontalLayout {
-                    spacing: 2px;
+                    spacing: 0;
                     Rectangle {
                         width: sbt.preferred-width + 20px;
-                        background: root.st-idle ? C.line2 : C.accent;
-                        sbt := Text { text: root.st-bios; font-size: 12px; color: root.st-idle ? C.text : white; }
+                        background: root.st-warn != "" ? #6b5b00 : C.accent;
+                        sbt := Label { text: root.st-bios; font-size: 12px; color: white; }
                     }
-                    Rectangle { width: 8px; }
-                    if root.st-cat != "": Text { text: root.st-cat; font-size: 12px; color: C.muted; vertical-alignment: center; }
-                    Rectangle { width: 18px; }
-                    if root.st-prof != "": Text { text: root.st-prof; font-size: 12px; color: C.muted; vertical-alignment: center; }
+                    if root.st-warn != "": StatusItem { text: root.st-warn; warn: true; }
+                    StatusItem { text: root.st-values; tip: "Load other values"; clicked => { root.load-dialog(); } }
+                    StatusItem { text: root.st-drive; warn: root.st-drive-warn; tip: "Settings › Drive"; clicked => { root.nav-go("settings"); } }
                     Rectangle { horizontal-stretch: 1; }
-                    if root.st-live != "": Text { text: root.st-live; font-size: 12px; color: C.muted; vertical-alignment: center; }
-                    Rectangle { width: 8px; }
-                    if root.pending-n > 0: Text { text: root.pending-n + " not saved"; font-size: 12px; color: C.pending; vertical-alignment: center; }
-                    Rectangle { width: 8px; }
+                    if root.pending-n > 0: StatusItem {
+                        text: root.pending-n + " not saved";
+                        pend: true;
+                        tip: root.changes-shown ? "Hide the changes" : "Show the changes";
+                        clicked => { root.toggle-changes(); }
+                    }
+                    if root.st-live != "": StatusItem { text: root.st-live; }
                 }
             }
         }
@@ -1492,9 +1525,9 @@ export component AppWindow inherits Window {
             dgl := VerticalLayout {
                 padding: 20px;
                 spacing: 0;
-                Text { text: root.dialog.title; font-size: 15px; font-weight: 600; color: C.strong; wrap: word-wrap; }
+                Label { text: root.dialog.title; font-size: 15px; font-weight: 600; color: C.strong; wrap: word-wrap; }
                 Rectangle { height: 8px; }
-                if root.dialog.text != "": Text { text: root.dialog.text; font-size: 13px; color: C.text; wrap: word-wrap; }
+                if root.dialog.text != "": Label { text: root.dialog.text; font-size: 13px; color: C.text; wrap: word-wrap; }
                 if root.dialog.text != "": Rectangle { height: 14px; }
                 // save
                 if root.dialog.kind == "save": Field {
@@ -1506,7 +1539,7 @@ export component AppWindow inherits Window {
                     init => { self.focus-input(); }
                 }
                 if root.dialog.kind == "save": Rectangle { height: 6px; }
-                if root.dialog.kind == "save": Text { text: root.dialog.b; font-size: 12px; color: C.muted; wrap: word-wrap; }
+                if root.dialog.kind == "save": Label { text: root.dialog.b; font-size: 12px; color: C.muted; wrap: word-wrap; }
                 if root.dialog.kind == "save": Rectangle { height: 10px; }
                 if root.dialog.kind == "save": HorizontalLayout {
                     alignment: start;
@@ -1527,10 +1560,10 @@ export component AppWindow inherits Window {
                         spacing: 4px;
                         for p in root.dialog.list: HorizontalLayout {
                             spacing: 12px;
-                            Text { text: p.a; font-size: 12px; color: C.text; horizontal-stretch: 1; overflow: elide; }
-                            Text { text: p.b; font-family: C.mono; font-size: 12px; color: C.text; }
+                            Label { text: p.a; font-size: 12px; color: C.text; horizontal-stretch: 1; wrap: word-wrap; }
+                            Label { text: p.b; font-family: C.mono; font-size: 12px; color: C.text; }
                         }
-                        if root.dialog.more != "": Text { text: root.dialog.more; font-size: 12px; color: C.muted; }
+                        if root.dialog.more != "": Label { text: root.dialog.more; font-size: 12px; color: C.muted; }
                     }
                 }
                 if root.dialog.list.length > 0: Rectangle { height: 16px; }
@@ -1551,8 +1584,8 @@ export component AppWindow inherits Window {
                         accessible-label: ch.t;
                         accessible-action-default => { root.dialog-action(ch.a); }
                         Icon { x: 12px; y: (parent.height - 16px) / 2; d: ch.icon; color: chta.has-hover ? C.text : C.muted; }
-                        Text { x: 40px; y: 9px; text: ch.t; color: C.strong; }
-                        Text { x: 40px; y: 28px; text: ch.s; font-size: 12px; color: C.muted; }
+                        Label { x: 40px; y: 9px; text: ch.t; color: C.strong; }
+                        Label { x: 40px; y: 28px; text: ch.s; font-size: 12px; color: C.muted; }
                         chta := TouchArea {
                             mouse-cursor: pointer;
                             clicked => { root.dialog-action(ch.a); }
@@ -1571,7 +1604,7 @@ export component AppWindow inherits Window {
                         accessible-label: ch;
                         accessible-action-default => { root.dialog-action("add:" + ch); }
                         Icon { x: 12px; y: 13px; d: Icons.plus; size: 14px; color: acta.has-hover ? C.text : C.muted; }
-                        Text { x: 40px; height: parent.height; vertical-alignment: center; text: ch; color: C.strong; }
+                        Label { x: 40px; height: parent.height; vertical-alignment: center; text: ch; color: C.strong; }
                         acta := TouchArea {
                             mouse-cursor: pointer;
                             clicked => { root.dialog-action("add:" + ch); }
@@ -1579,15 +1612,15 @@ export component AppWindow inherits Window {
                     }
                 }
                 if root.dialog.kind == "seed" || (root.dialog.kind == "addcard" && root.dialog.lines.length > 0): Rectangle { height: 14px; }
-                if root.dialog.kind == "addcard": Text { text: "Pages: Pin to overview in the page header. Move: drag the title."; font-size: 13px; color: C.muted; wrap: word-wrap; }
+                if root.dialog.kind == "addcard": Label { text: "Pages: Pin to overview in the page header. Move: drag the title."; font-size: 13px; color: C.muted; wrap: word-wrap; }
                 if root.dialog.kind == "addcard": Rectangle { height: 14px; }
                 // firmware: the points to read before putting a BIOS file on the drive
                 if root.dialog.kind == "fwput": VerticalLayout {
                     spacing: 6px;
                     for l[i] in root.dialog.lines: HorizontalLayout {
                         spacing: 8px;
-                        Text { text: "•"; color: C.text; }
-                        Text { text: l; font-size: 13px; color: i == 3 ? C.bad : C.text; wrap: word-wrap; horizontal-stretch: 1; }
+                        Label { text: "•"; color: C.text; }
+                        Label { text: l; font-size: 13px; color: i == 3 ? C.bad : C.text; wrap: word-wrap; horizontal-stretch: 1; }
                     }
                 }
                 if root.dialog.kind == "fwput": Rectangle { height: 16px; }
@@ -1626,7 +1659,7 @@ export component AppWindow inherits Window {
         border-color: #454545;
         drop-shadow-blur: 8px;
         drop-shadow-color: #00000066;
-        tt := Text {
+        tt := Label {
             x: 8px;
             y: 5px;
             width: parent.width - 16px;

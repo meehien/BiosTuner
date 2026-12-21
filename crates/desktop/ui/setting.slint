@@ -3,9 +3,9 @@
 // its size: help is two lines (expanded only by clicking "more"), and the line under the control always exists and
 // carries the range, the value being replaced or an input error.
 
-import { C, Icon, TipOn } from "theme.slint";
+import { C, Icon, TipOn, Label } from "theme.slint";
 import { SettingData, CoreData } from "types.slint";
-import { IconBtn, Chip, Seg, Select, Field } from "widgets.slint";
+import { IconBtn, Chip, Seg, Select, Field, Link, Clamp } from "widgets.slint";
 import { Icons } from "icons.slint";
 
 // A small copy button: puts the text on the clipboard and shows a tick for 1.2 s.
@@ -49,14 +49,25 @@ export component SettingRow inherits Rectangle {
     callback go-path(string);
     callback copy(string);
 
+    // The control has a fixed column (docs/ui-rules.md); the name and its help take the rest and wrap.
     property <length> ctl-w: narrow ? 210px : 260px;
     property <length> gap: narrow ? 12px : 16px;
+    property <string> name: s.pre + s.hit + s.post;
+    property <color> name-color: s.greyed ? C.muted : s.locked ? C.text : C.strong;
     background: hover.has-hover ? #282829 : C.panel;
-    height: max(lay.preferred-height, 0px);
+    height: lay.preferred-height;
     accessible-role: groupbox;
-    accessible-label: s.pre + s.hit + s.post;
+    accessible-label: name;
     hover := TouchArea { }
     if s.pending: Rectangle { x: 0; y: 6px; width: 3px; height: parent.height - 12px; border-radius: 2px; background: C.pending; }
+    // Segments fit when their labels and padding fit the column; else the choice is a list (measured, not guessed).
+    Rectangle {
+        visible: false;
+        segm := HorizontalLayout {
+            for o in s.options: Text { text: o; font-size: 12px; }
+        }
+    }
+    property <bool> seg-fits: segm.preferred-width + s.options.length * 20px + 2px <= ctl-w;
     lay := HorizontalLayout {
         padding-left: 16px;
         padding-right: 12px;
@@ -70,21 +81,46 @@ export component SettingRow inherits Rectangle {
             spacing: 2px;
             HorizontalLayout {
                 spacing: 8px;
-                height: 20px;
                 alignment: start;
-                HorizontalLayout {
-                    spacing: 0;
-                    Text { text: s.pre; color: s.greyed ? C.muted : s.locked ? C.text : C.strong; vertical-alignment: center; overflow: elide; }
-                    if s.hit != "": Rectangle {
-                        background: #613214;
-                        border-radius: 2px;
-                        width: ht.preferred-width;
-                        ht := Text { text: s.hit; color: C.strong; vertical-alignment: center; }
+                // The name wraps; a search match is marked when the name fits on one line.
+                // As wide as the name, so the marks follow it; narrower (and wrapped) when the column is short.
+                namebox := Rectangle {
+                    horizontal-stretch: 0;
+                    preferred-width: hitrow.preferred-width;
+                    max-width: hitrow.preferred-width;
+                    min-width: 40px;
+                    property <bool> one-line: hitrow.preferred-width <= self.width;
+                    height: s.hit != "" && one-line ? 20px : max(20px, wrapped.preferred-height);
+                    hitrow := HorizontalLayout {
+                        x: 0;
+                        width: self.preferred-width;
+                        height: 20px;
+                        spacing: 0;
+                        opacity: s.hit != "" && namebox.one-line ? 1 : 0;
+                        Label { text: s.pre; color: root.name-color; vertical-alignment: center; }
+                        Rectangle {
+                            background: #613214;
+                            border-radius: 2px;
+                            width: ht.preferred-width;
+                            ht := Label { text: s.hit; color: C.strong; vertical-alignment: center; }
+                        }
+                        Label { text: s.post; color: root.name-color; vertical-alignment: center; }
                     }
-                    if s.post != "": Text { text: s.post; color: s.greyed ? C.muted : s.locked ? C.text : C.strong; vertical-alignment: center; overflow: elide; }
+                    wrapped := Label {
+                        x: 0;
+                        y: 0;
+                        width: parent.width;
+                        height: max(20px, self.preferred-height);
+                        opacity: s.hit != "" && namebox.one-line ? 0 : 1;
+                        text: root.name;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                        color: root.name-color;
+                    }
                 }
                 if s.locked: VerticalLayout {
-                    alignment: center;
+                    alignment: start;
+                    padding-top: 4px;
                     Rectangle {
                         width: 12px;
                         height: 12px;
@@ -94,85 +130,29 @@ export component SettingRow inherits Rectangle {
                     }
                 }
                 if s.changed: VerticalLayout {
-                    alignment: center;
+                    alignment: start;
+                    padding-top: 1px;
                     Chip { text: "changed"; tip: s.changed-tip; }
                 }
                 VerticalLayout {
-                    alignment: center;
+                    alignment: start;
                     CopyBtn {
                         shown: hover.has-hover;
-                        label: "Copy “" + s.pre + s.hit + s.post + "”";
-                        copy => { root.copy(s.pre + s.hit + s.post); }
+                        label: "Copy “" + root.name + "”";
+                        copy => { root.copy(root.name); }
                     }
                 }
             }
-            if s.path != "": HorizontalLayout {
-                alignment: start;
-                pt := Text {
-                    text: s.path;
-                    font-size: 11px;
-                    color: C.accent2;
-                    overflow: elide;
-                    pta := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.go-path(s.id); }
-                    }
-                }
+            if s.path != "": Link {
+                text: s.path;
+                font-size: 11px;
+                wrap: word-wrap;
+                clicked => { root.go-path(s.id); }
             }
-            if s.help != "": Rectangle {
-                height: s.help-open ? full.preferred-height : min(full.preferred-height, 36px);
-                // The whole text, measured: more than two lines gets "more".
-                full := Text {
-                    y: 0;
-                    width: parent.width;
-                    text: s.help;
-                    wrap: word-wrap;
-                    font-size: 12px;
-                    color: C.muted;
-                    visible: false;
-                }
-                property <bool> clamped: full.preferred-height > 37px;
-                Text {
-                    width: parent.width;
-                    height: parent.height;
-                    text: s.help;
-                    wrap: word-wrap;
-                    overflow: elide;
-                    font-size: 12px;
-                    color: C.muted;
-                    vertical-alignment: top;
-                }
-                if clamped && !s.help-open: Rectangle {
-                    x: parent.width - 60px;
-                    y: parent.height - 18px;
-                    width: 60px;
-                    height: 18px;
-                    background: @linear-gradient(90deg, #25252600 0%, (hover.has-hover ? #282829 : C.panel) 45%);
-                    Text {
-                        x: parent.width - self.preferred-width;
-                        text: "more";
-                        font-size: 11px;
-                        color: C.accent2;
-                        vertical-alignment: center;
-                        height: parent.height;
-                    }
-                    TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.help(s.id); }
-                    }
-                }
-            }
-            if s.help != "" && s.help-open: HorizontalLayout {
-                alignment: start;
-                Text {
-                    text: "less";
-                    font-size: 11px;
-                    color: C.accent2;
-                    TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.help(s.id); }
-                    }
-                }
+            if s.help != "": Clamp {
+                text: s.help;
+                open: s.help-open;
+                toggle => { root.help(s.id); }
             }
         }
         // control, and the line under it
@@ -180,19 +160,19 @@ export component SettingRow inherits Rectangle {
             width: ctl-w;
             alignment: center;
             spacing: 3px;
-            if s.ctl == "seg": Seg {
+            if s.ctl == "seg" && root.seg-fits: Seg {
                 options: s.options;
                 selected: s.selected;
                 enabled: !s.disabled;
-                label: s.pre + s.hit + s.post;
+                label: root.name;
                 picked(i) => { root.pick(s.id, i); }
             }
-            if s.ctl == "select": Select {
+            if s.ctl == "select" || (s.ctl == "seg" && !root.seg-fits): Select {
                 options: s.options;
                 selected: s.selected;
                 current: s.value;
                 enabled: !s.disabled;
-                label: s.pre + s.hit + s.post;
+                label: root.name;
                 picked(i) => { root.pick(s.id, i); }
             }
             if s.ctl == "num": HorizontalLayout {
@@ -204,7 +184,7 @@ export component SettingRow inherits Rectangle {
                     align-right: true;
                     square-right: s.unit != "";
                     text-color: s.pending ? C.pending : C.strong;
-                    label: s.pre + s.hit + s.post;
+                    label: root.name;
                     commit(t) => { root.commit(s.id, t); }
                 }
                 if s.unit != "": Rectangle {
@@ -213,7 +193,7 @@ export component SettingRow inherits Rectangle {
                     border-width: 1px;
                     border-color: C.line2;
                     background: C.panel2;
-                    ut := Text { text: s.unit; font-size: 12px; color: C.muted; }
+                    ut := Label { text: s.unit; font-size: 12px; color: C.muted; }
                 }
             }
             if s.ctl == "text": Field {
@@ -222,35 +202,37 @@ export component SettingRow inherits Rectangle {
                 mono: true;
                 align-right: true;
                 text-color: s.pending ? C.pending : C.strong;
-                label: s.pre + s.hit + s.post;
+                label: root.name;
                 commit(t) => { root.commit(s.id, t); }
             }
-            if s.ctl == "textro" || s.ctl == "unread" || s.ctl == "other": Text {
-                height: 28px;
+            if s.ctl == "textro" || s.ctl == "unread" || s.ctl == "other": Label {
+                min-height: 28px;
                 vertical-alignment: center;
                 horizontal-alignment: right;
                 text: s.value;
+                wrap: s.ctl == "textro" ? TextWrap.char-wrap : TextWrap.word-wrap;
                 font-family: s.ctl == "textro" ? C.mono : "";
                 font-size: s.ctl == "textro" ? 12px : 13px;
                 color: s.ctl == "textro" ? C.text : C.muted;
             }
+            // The line under the control: an error, the value being replaced, greyed out or the range. It wraps.
             Rectangle {
-                height: 15px;
-                Text {
+                height: max(15px, hint.preferred-height);
+                hint := Label {
                     width: parent.width;
                     height: parent.height;
                     horizontal-alignment: right;
-                    vertical-alignment: center;
+                    vertical-alignment: top;
                     text: s.hint;
+                    wrap: word-wrap;
                     font-size: 11px;
                     color: s.hint-kind == "err" ? C.bad : s.hint-kind == "pend" ? C.pending : C.faint;
-                    overflow: elide;
                 }
                 hta := TouchArea { }
-                TipOn { tip: s.hint-tip; hover: hta.has-hover; at-x: hta.absolute-position.x + hta.mouse-x; at-y: hta.absolute-position.y + 18px; }
+                TipOn { tip: s.hint-tip; hover: hta.has-hover; at-x: hta.absolute-position.x + hta.mouse-x; at-y: hta.absolute-position.y + parent.height + 3px; }
             }
         }
-        // undo or back to the default
+        // undo or back to the default, at the right end of the row
         VerticalLayout {
             width: 28px;
             alignment: center;
@@ -292,8 +274,8 @@ export component CoreGrid inherits Rectangle {
         border-width: 1px;
         border-color: c.pending ? #6b5a3a : C.line2;
         if c.pending: Rectangle { x: -1px; y: 8px; width: 3px; height: parent.height - 16px; border-radius: 2px; background: C.pending; }
-        Text { x: 10px; y: 8px; text: "Core " + c.k; font-size: 12px; font-weight: 600; color: C.strong; }
-        Text {
+        Label { x: 10px; y: 8px; text: "Core " + c.k; font-size: 12px; font-weight: 600; color: C.strong; }
+        Label {
             x: parent.width - 10px - self.preferred-width;
             y: 9px;
             text: c.err != "" ? c.err : c.ref != "" ? root.ref-label + " " + c.ref : "";
@@ -316,7 +298,7 @@ export component CoreGrid inherits Rectangle {
                 accessible-role: button;
                 accessible-label: "Core " + c.k + " one lower";
                 accessible-action-default => { root.step(c.k, -1); }
-                Text { text: "−"; font-size: 14px; color: dta.has-hover ? C.text : C.muted; }
+                Label { text: "−"; font-size: 14px; color: dta.has-hover ? C.text : C.muted; }
                 dta := TouchArea {
                     mouse-cursor: pointer;
                     clicked => { root.step(c.k, -1); }
@@ -342,7 +324,7 @@ export component CoreGrid inherits Rectangle {
                 accessible-role: button;
                 accessible-label: "Core " + c.k + " one higher";
                 accessible-action-default => { root.step(c.k, 1); }
-                Text { text: "+"; font-size: 14px; color: uta.has-hover ? C.text : C.muted; }
+                Label { text: "+"; font-size: 14px; color: uta.has-hover ? C.text : C.muted; }
                 uta := TouchArea {
                     mouse-cursor: pointer;
                     clicked => { root.step(c.k, 1); }

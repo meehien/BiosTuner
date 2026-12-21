@@ -4,7 +4,7 @@
 FROM docker.io/library/rust:1-slim-trixie
 RUN apt-get update && apt-get install -y --no-install-recommends \
       gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64 fonts-noto-core \
-      python3 curl unzip ca-certificates pkg-config libfontconfig-dev \
+      python3 curl unzip ca-certificates pkg-config libfontconfig-dev time \
     && rm -rf /var/lib/apt/lists/* \
     && rustup target add x86_64-pc-windows-gnu
 ENV CARGO_TARGET_DIR=/target

@@ -2,7 +2,7 @@
 // between the headline and the footer, and a footer line. Every size comes from the properties at the top, so all
 // cards share one layout; src/app.rs computes the card heights from the same numbers.
 
-import { C, Icon, TipOn } from "theme.slint";
+import { C, Icon, TipOn, Label } from "theme.slint";
 import { CardData, KV, Seg, Bar } from "types.slint";
 import { IconBtn, Link } from "widgets.slint";
 
@@ -11,7 +11,7 @@ component CoRow inherits Rectangle {
     in property <[Bar]> bars;
     in property <bool> pend;
     height: 52px;
-    Text { x: 0; y: 19px; text: name; font-size: 10px; color: C.faint; }
+    Label { x: 0; y: 19px; text: name; font-size: 10px; color: C.faint; }
     property <length> cell: (root.width - 32px) / max(1, bars.length);
     for b[i] in bars: Rectangle {
         x: 32px + i * cell;
@@ -33,7 +33,7 @@ component CoRow inherits Rectangle {
             }
         }
         Rectangle { x: (parent.width - 17px) / 2; y: 12px; width: 17px; height: 1px; background: C.line2; }
-        Text {
+        Label {
             y: 27px;
             width: parent.width;
             horizontal-alignment: center;
@@ -42,7 +42,7 @@ component CoRow inherits Rectangle {
             font-weight: 600;
             color: root.pend ? C.pending : b.frac < 0 ? C.neg : b.frac > 0 ? C.pos : C.muted;
         }
-        Text { y: 41px; width: parent.width; horizontal-alignment: center; text: b.k; font-size: 9.5px; color: C.faint; }
+        Label { y: 41px; width: parent.width; horizontal-alignment: center; text: b.k; font-size: 9.5px; color: C.faint; }
         ta := TouchArea { }
         TipOn { tip: "Core " + b.k + ": " + b.v; hover: ta.has-hover; at-x: ta.absolute-position.x + ta.mouse-x; at-y: ta.absolute-position.y + 54px; }
     }
@@ -90,12 +90,18 @@ export component Card inherits Rectangle {
     accessible-label: c.title;
 
     hover := TouchArea { }
+    TipOn {
+        tip: c.has-head && (hl-label.clipped || hl-cap.clipped) ? (c.label + (c.cap != "" ? " · " + c.cap : "")) : "";
+        hover: hover.has-hover;
+        at-x: hover.absolute-position.x + hover.mouse-x;
+        at-y: hover.absolute-position.y + hover.mouse-y + 18px;
+    }
 
     // ---- title row: the grip, the icon and the title are the drag handle.
     property <length> head-y: pad-t;
     Icon { x: 1px; y: head-y + 3px; d: "M6 4.6a.6.6 0 1 0 0-1.2a.6.6 0 1 0 0 1.2z M10 4.6a.6.6 0 1 0 0-1.2a.6.6 0 1 0 0 1.2z M6 8.6a.6.6 0 1 0 0-1.2a.6.6 0 1 0 0 1.2z M10 8.6a.6.6 0 1 0 0-1.2a.6.6 0 1 0 0 1.2z M6 12.6a.6.6 0 1 0 0-1.2a.6.6 0 1 0 0 1.2z M10 12.6a.6.6 0 1 0 0-1.2a.6.6 0 1 0 0 1.2z"; size: 12px; color: grip.has-hover ? C.accent2 : C.faint; fill-color: grip.has-hover ? C.accent2 : C.faint; opacity: hover.has-hover || root.dragging ? 1 : 0; }
     Icon { x: pad-x; y: head-y + 2.5px; d: c.icon; size: 13px; color: C.muted; }
-    title := Text {
+    title := Label {
         x: pad-x + indent;
         y: head-y;
         height: title-h;
@@ -107,6 +113,7 @@ export component Card inherits Rectangle {
         letter-spacing: 0.66px;
         color: C.muted;
         overflow: elide;
+        may-elide: true;
     }
     if c.src != "": Rectangle {
         x: title.x + title.width + 8px;
@@ -116,7 +123,7 @@ export component Card inherits Rectangle {
         border-radius: 8px;
         border-width: 1px;
         border-color: C.line2;
-        srct := Text { text: c.src; font-size: 10px; color: C.faint; }
+        srct := Label { text: c.src; font-size: 10px; color: C.faint; }
         sta := TouchArea { }
         TipOn { tip: c.src-tip; hover: sta.has-hover; at-x: sta.absolute-position.x + sta.mouse-x; at-y: sta.absolute-position.y + 20px; }
     }
@@ -139,7 +146,7 @@ export component Card inherits Rectangle {
             }
         }
     }
-    TipOn { tip: "Drag to move"; hover: grip.has-hover && !root.dragging; at-x: grip.absolute-position.x + grip.mouse-x; at-y: grip.absolute-position.y + 26px; }
+    TipOn { tip: title.clipped ? c.title : "Drag to move"; hover: grip.has-hover && !root.dragging; at-x: grip.absolute-position.x + grip.mouse-x; at-y: grip.absolute-position.y + 26px; }
     // Open, then the close button in its own slot at the right edge (shown while the pointer is over the card).
     if c.has-open: Link {
         x: root.width - pad-x - 15px - self.preferred-width - 6px;
@@ -167,7 +174,8 @@ export component Card inherits Rectangle {
     property <length> body-w: root.width - body-x - pad-x;
     property <length> hl-y: pad-t + title-h + block;
     property <length> hl-bottom: c.has-head ? hl-y + lbl-h + big-h + (c.cap != "" ? lbl-h : 0) : pad-t + title-h;
-    if c.has-head: Text {
+    hl-label := Label {
+        visible: c.has-head;
         x: body-x;
         y: hl-y;
         width: body-w;
@@ -176,6 +184,7 @@ export component Card inherits Rectangle {
         font-size: 11px;
         color: C.muted;
         overflow: elide;
+        may-elide: true;
         vertical-alignment: center;
     }
     if c.has-head: HorizontalLayout {
@@ -185,22 +194,24 @@ export component Card inherits Rectangle {
         height: big-h;
         spacing: 5px;
         alignment: start;
-        bigt := Text {
+        bigt := Label {
             text: c.big;
             font-size: 20px;
             font-weight: 600;
             color: c.pend ? C.pending : C.strong;
             vertical-alignment: center;
             overflow: elide;
+        may-elide: true;
         }
-        if c.unit != "": Text {
+        if c.unit != "": Label {
             text: c.unit;
             font-size: 12px;
             color: C.muted;
             vertical-alignment: center;
         }
     }
-    if c.has-head && c.cap != "": Text {
+    hl-cap := Label {
+        visible: c.has-head && c.cap != "";
         x: body-x;
         y: hl-y + lbl-h + big-h;
         width: body-w;
@@ -209,6 +220,7 @@ export component Card inherits Rectangle {
         font-size: 11px;
         color: C.muted;
         overflow: elide;
+        may-elide: true;
         vertical-alignment: center;
     }
 
@@ -224,16 +236,17 @@ export component Card inherits Rectangle {
         width: body-w;
         height: row-h;
         property <length> vw: min(rv.preferred-width, body-w - 40px);
-        rk := Text {
+        rk := Label {
             x: 0;
             width: parent.width - parent.vw - 16px;
             text: r.k;
             font-size: 12px;
             color: C.muted;
             overflow: elide;
+        may-elide: true;
             vertical-alignment: center;
         }
-        rv := Text {
+        rv := Label {
             x: parent.width - parent.vw;
             width: parent.vw;
             text: r.v;
@@ -242,9 +255,10 @@ export component Card inherits Rectangle {
             horizontal-alignment: right;
             vertical-alignment: center;
             overflow: elide;
+        may-elide: true;
         }
         rta := TouchArea { }
-        TipOn { tip: r.tip; hover: rta.has-hover; at-x: rta.absolute-position.x + rta.mouse-x; at-y: rta.absolute-position.y + 18px; }
+        TipOn { tip: rk.clipped || rv.clipped ? r.k + ": " + r.v : r.tip; hover: rta.has-hover; at-x: rta.absolute-position.x + rta.mouse-x; at-y: rta.absolute-position.y + 18px; }
     }
     if c.co && !c.co-wide: VerticalLayout {
         x: body-x;
@@ -269,16 +283,17 @@ export component Card inherits Rectangle {
         width: body-w;
         height: row-h;
         property <length> vw: min(lv.preferred-width, body-w * 0.6);
-        Text {
+        lk := Label {
             x: 0;
             width: parent.width - parent.vw - 16px;
             text: r.k;
             font-size: 12px;
             color: lta.has-hover ? C.strong : C.text;
             overflow: elide;
+        may-elide: true;
             vertical-alignment: center;
         }
-        lv := Text {
+        lv := Label {
             x: parent.width - parent.vw;
             width: parent.vw;
             text: r.v;
@@ -287,12 +302,13 @@ export component Card inherits Rectangle {
             horizontal-alignment: right;
             vertical-alignment: center;
             overflow: elide;
+        may-elide: true;
         }
         lta := TouchArea {
             mouse-cursor: pointer;
             clicked => { root.list-click(i); }
         }
-        TipOn { tip: r.tip; hover: lta.has-hover; at-x: lta.absolute-position.x + lta.mouse-x; at-y: lta.absolute-position.y + 18px; }
+        TipOn { tip: lk.clipped || lv.clipped ? r.k + " · " + r.v : r.tip; hover: lta.has-hover; at-x: lta.absolute-position.x + lta.mouse-x; at-y: lta.absolute-position.y + 18px; }
     }
     if c.more > 0: Link {
         x: body-x;
@@ -319,13 +335,14 @@ export component Card inherits Rectangle {
         HorizontalLayout {
             horizontal-stretch: 1;
             alignment: start;
-            for s in c.foot: Text {
+            for s in c.foot: Label {
                 text: s.t;
                 font-size: 11.5px;
                 font-weight: s.b ? 600 : 400;
                 color: s.b ? C.text : C.muted;
                 vertical-alignment: center;
                 overflow: elide;
+        may-elide: true;
             }
         }
         if c.act-label != "": Link {

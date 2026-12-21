@@ -1613,19 +1613,40 @@ impl App {
         ui.set_guide_drive(sv(self.info.drive.as_deref().unwrap_or("the drive")));
     }
 
+    /// The status bar: what can change while the app runs, and a warning only when something is wrong.
     fn render_status(&self, ui: &AppWindow) {
         ui.set_st_bios(sv(format!("BIOS {}", if self.info.system.bios.is_empty() { "…" } else { &self.info.system.bios })));
-        ui.set_st_idle(!self.info.bios_matches);
-        ui.set_st_cat(sv(if self.cat.is_none() { String::new() } else if self.info.bios_matches { "catalogue matches".into() } else { format!("catalogue is for {}", self.info.catalogue_bios) }));
-        ui.set_st_prof(sv(match &self.cat {
-            Some(c) => format!("{} of {} settings in a profile", c.items.iter().filter(|i| self.editable(i)).count(), c.items.len()),
-            None => String::new(),
+        ui.set_st_warn(sv(if let Some(e) = &self.info.nvram_error {
+            format!("Firmware variables not readable: {e}")
+        } else if self.cat.is_some() && !self.info.bios_matches {
+            format!("Catalogue for BIOS {}: .CMO writing off", self.info.catalogue_bios)
+        } else {
+            String::new()
         }));
+        ui.set_st_values(sv(format!("Values from {}", self.seed.as_ref().map(|s| s.label.as_str()).unwrap_or("…"))));
+        match &self.info.drive {
+            Some(d) => {
+                let n = self.profiles.as_ref().map(|p| p.iter().filter(|p| p.place == "drive").count());
+                ui.set_st_drive(sv(match n {
+                    Some(n) => format!("Drive {d} · {}", plural(n, "profile", "profiles")),
+                    None => format!("Drive {d}"),
+                }));
+                ui.set_st_drive_warn(false);
+            }
+            None => {
+                ui.set_st_drive(sv("No drive for profiles"));
+                ui.set_st_drive_warn(true);
+            }
+        }
         ui.set_st_live(sv(match &self.live {
-            Some(l) if ok_live(l) => match busiest(l) {
-                Some((_, m)) => format!("{} W · {} GHz", fixed(l.package_w.unwrap_or(0.0), 0), fixed(m / 1000.0, 2)),
-                None => format!("{} W", fixed(l.package_w.unwrap_or(0.0), 0)),
-            },
+            Some(l) if ok_live(l) => {
+                let w = fixed(l.package_w.unwrap_or(0.0), 0);
+                let load = l.utility_pct.map(|u| format!(" · {} %", fixed(u, 0))).unwrap_or_default();
+                match busiest(l) {
+                    Some((_, m)) => format!("CPU {w} W · {} GHz{load}", fixed(m / 1000.0, 2)),
+                    None => format!("CPU {w} W{load}"),
+                }
+            }
             _ => String::new(),
         }));
     }
@@ -1779,6 +1800,8 @@ impl App {
             d.value = sv("not readable");
         } else if seg {
             d.ctl = sv("seg");
+            // The label too: a row too narrow for the segments shows the choice as a list (setting.slint).
+            d.value = sv(label_of(it, shown));
             d.options = model(opts.iter().map(|o| sv(&o.1)).collect());
             d.selected = opts.iter().position(|o| Some(o.0) == shown).map(|p| p as i32).unwrap_or(-1);
             self.choice_values.insert(it.id.clone(), opts.iter().map(|o| o.0).collect());
@@ -2411,12 +2434,7 @@ impl App {
             }
             Some(Ok(s)) if !s.on_drive.is_empty() => {
                 f.state = sv("files");
-                // ASUS's names differ only at the end (the version): a long one is cut at the start.
-                let short = |n: &str| {
-                    let c: Vec<char> = n.chars().collect();
-                    if c.len() > 34 { format!("…{}", c[c.len() - 33..].iter().collect::<String>()) } else { n.to_string() }
-                };
-                f.files = model(s.on_drive.iter().map(|(n, size)| FileRow { name: sv(n), short: sv(short(n)), size: sv(format!("{} MB", fixed(*size as f64 / 1048576.0, 1))) }).collect());
+                f.files = model(s.on_drive.iter().map(|(n, size)| FileRow { name: sv(n), size: sv(format!("{} MB", fixed(*size as f64 / 1048576.0, 1))) }).collect());
             }
             Some(Ok(_)) => {
                 f.state = sv("none");
@@ -2757,6 +2775,19 @@ impl App {
 
     pub fn dialog_kind(&self) -> Option<String> {
         self.dialog.as_ref().map(|d| format!("{d:?}").split(['{', '(', ' ']).next().unwrap_or("").to_string())
+    }
+
+    /// The pages of the catalogue (for the tests that open every page).
+    pub fn form_ids(&self) -> Vec<String> {
+        self.cat.as_ref().map(|c| c.forms.iter().map(|f| f.id.clone()).collect()).unwrap_or_default()
+    }
+
+    pub fn form_title_of(&self, fid: &str) -> String {
+        self.form_title(fid)
+    }
+
+    pub fn show_error(&mut self, title: &str, text: &str) {
+        self.error(title, text);
     }
 
     pub fn row_height(&self) -> f32 {

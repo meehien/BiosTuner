@@ -29,6 +29,20 @@ export global C {
     out property <string> mono: "Consolas";
 }
 
+// Switched on by the tests: every Label then says in its accessible description whether its text is cut.
+export global Dbg {
+    in property <bool> on;
+}
+
+// All text of the UI: a Text that knows whether its text fits. A text that does not fit on its line (no wrap) or in its
+// height (wrapped) is cut; only places of fixed width may allow it (may-elide), and they show the whole text on hover
+// (docs/ui-rules.md).
+export component Label inherits Text {
+    in property <bool> may-elide;
+    out property <bool> clipped: self.wrap == TextWrap.no-wrap ? self.preferred-width > self.width + 0.5px : self.preferred-height > self.height + 0.5px;
+    accessible-description: Dbg.on && self.clipped && !self.may-elide ? "clipped" : "";
+}
+
 // The hover tip of the window (the title attribute of the web UI): one at a time, drawn above everything.
 export global Tip {
     in-out property <string> text;
