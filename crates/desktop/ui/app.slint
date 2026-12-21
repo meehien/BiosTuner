@@ -358,7 +358,7 @@ export component AppWindow inherits Window {
                     border-width: 1px;
                     border-color: search-input.has-focus ? C.accent : C.line2;
                     background: search-input.has-focus ? C.bg : #222222;
-                    Icon { x: 8px; y: 5px; d: Icons.search; size: 14px; color: C.muted; }
+                    Icon { x: 8px; y: 5px; d: Icons.search; size: 14px; weight: 1.25px; round: true; color: search-input.has-focus ? C.text : C.muted; }
                     Text {
                         x: 28px;
                         height: parent.height;
