@@ -2,6 +2,9 @@
 
 What each version added, with the issue it came from.
 
+## 0.11.1 (#26)
+- No menu of the tree is open when the app starts (#26), because AMD Overclocking was open at every start through a default that came over from the Svelte UI and pushed the other menus down. A menu still opens by itself when one of its pages is opened, so the tree shows where a page is.
+
 ## 0.11.0 (#22)
 - BiosTuner.exe is the Slint app now because the Slint app became the default (#22). The Tauri crate and the Svelte UI were removed, and since their checks ran in Node and Chromium the build image no longer has those, nor does the app folder need WebView2Loader.dll. The Slint app reads the same settings.json as the Tauri app did, which keeps the settings as they were. Only the webview folder in BiosTunerData is unused now.
 
