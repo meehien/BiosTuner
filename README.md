@@ -69,7 +69,7 @@ cargo build --release --target x86_64-pc-windows-gnu --workspace
 cargo run -p biostuner-desktop --features mock --bin biostuner-shots OUT 2
 ```
 
-The tests that need a profile read the file given in `BIOSTUNER_TEST_CMO` and are skipped without it. The second command runs the window on the testing backend of Slint against a stand-in backend with the values of an X870-I and a 9950X3D, which is mock.rs in the desktop crate, and the last one draws every view into OUT as PNG files at twice the size, which is how I look at a change to the UI.
+The tests that need a profile read the file given in `BIOSTUNER_TEST_CMO` and are skipped without it. The second command runs the window on the testing backend of Slint against a stand-in backend with the values of an X870-I and a 9950X3D, which is mock.rs in the desktop crate, and the last one draws every view into OUT as PNG files at twice the size, which is how I look at a change to the UI. The layout rules of the UI are in [docs/ui-rules.md](docs/ui-rules.md), and the test layout.rs checks them on every page and dialog at three window widths.
 
 ## Licence
 

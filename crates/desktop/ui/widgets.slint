@@ -1,7 +1,7 @@
 // The app's controls, drawn like the CSS classes of the Tauri UI (.btn, .iconbtn, .link, .chip, .n, .toggle, .seg,
 // select.input, .input).
 
-import { C, Icon, TipOn } from "theme.slint";
+import { C, Icon, TipOn, Label } from "theme.slint";
 
 // .btn: 28 px (24 small), 12 px text, an optional icon before it. kind: "" | "primary" | "danger" | "ghost".
 export component Btn inherits Rectangle {
@@ -38,7 +38,7 @@ export component Btn inherits Rectangle {
             alignment: center;
             Icon { d: icon; size: 14px; color: fg; }
         }
-        Text { text: root.text; font-size: 12px; color: fg; vertical-alignment: center; }
+        Label { text: root.text; font-size: 12px; color: fg; vertical-alignment: center; }
     }
     ta := TouchArea {
         mouse-cursor: enabled ? pointer : default;
@@ -76,7 +76,7 @@ export component IconBtn inherits Rectangle {
 }
 
 // .link: blue text, underlined on hover.
-export component Link inherits Text {
+export component Link inherits Label {
     in property <string> tip;
     callback clicked;
     color: C.accent2;
@@ -107,7 +107,7 @@ export component Chip inherits Rectangle {
     border-radius: 9px;
     border-width: 1px;
     border-color: kind == "ok" ? #2f6b45 : kind == "warn" ? #6b5b00 : kind == "bad" ? #7a2525 : kind == "info" ? #1b4f7a : kind == "pend" ? #6b5a3a : C.line2;
-    t := Text {
+    t := Label {
         text: root.text;
         font-size: root.font-size;
         color: kind == "ok" ? C.ok : kind == "warn" ? C.warn : kind == "bad" ? C.bad : kind == "info" ? C.accent2 : kind == "pend" ? C.pending : C.muted;
@@ -125,7 +125,7 @@ export component Badge inherits Rectangle {
     background: #6b5a3a;
     accessible-role: text;
     accessible-label: n + " changes";
-    t := Text { text: n; font-size: 10px; font-weight: 600; color: white; }
+    t := Label { text: n; font-size: 10px; font-weight: 600; color: white; }
 }
 
 // .toggle: a check box with a label.
@@ -154,7 +154,7 @@ export component Toggle inherits Rectangle {
                 if root.checked: Icon { d: "m3 8.5 3.2 3L13 4.5"; size: 12px; color: white; }
             }
         }
-        Text { text: root.text; font-size: 12px; color: C.muted; vertical-alignment: center; }
+        Label { text: root.text; font-size: 12px; color: C.muted; vertical-alignment: center; }
     }
     TouchArea {
         mouse-cursor: pointer;
@@ -191,7 +191,7 @@ export component Seg inherits Rectangle {
             accessible-action-default => { if (root.enabled) { root.picked(i); } }
             if i > 0: Rectangle { x: 0; width: 1px; background: C.line2; }
             if on && enabled: Rectangle { y: parent.height - 2px; height: 2px; background: C.accent; }
-            t := Text {
+            t := Label {
                 text: o;
                 font-size: 12px;
                 color: on ? (enabled ? C.strong : C.text) : sta.has-hover && enabled ? C.text : C.muted;
@@ -215,7 +215,8 @@ export component Select inherits Rectangle {
     in property <bool> enabled: true;
     in property <string> label;
     callback picked(int);
-    height: 28px;
+    // One line high, or more when the choice is long (its text wraps, docs/ui-rules.md).
+    height: max(28px, cur.preferred-height + 10px);
     border-radius: 4px;
     border-width: 1px;
     border-color: pop-open ? C.accent : ta.has-hover && enabled ? #4a4a4a : C.line2;
@@ -224,13 +225,13 @@ export component Select inherits Rectangle {
     accessible-label: label;
     accessible-value: current;
     in-out property <bool> pop-open;
-    Text {
+    cur := Label {
         x: 8px;
         width: parent.width - 34px;
         text: root.current;
         color: enabled ? C.strong : C.muted;
         font-size: 13px;
-        overflow: elide;
+        wrap: word-wrap;
         vertical-alignment: center;
         height: parent.height;
     }
@@ -267,7 +268,7 @@ export component Select inherits Rectangle {
                     y: i * 24px;
                     height: 24px;
                     background: ota.has-hover ? C.accent-bg : transparent;
-                    Text {
+                    Label {
                         x: 8px;
                         width: parent.width - 16px;
                         text: o;
@@ -330,7 +331,7 @@ export component Field inherits Rectangle {
         height: parent.height - 2px;
         border-radius: max(0, parent.border-radius - 1px);
     }
-    Text {
+    Label {
         x: 8px;
         width: parent.width - 16px;
         height: parent.height;
@@ -388,5 +389,51 @@ export component Field inherits Rectangle {
         if (!root.dirty) {
             root.text = root.value;
         }
+    }
+}
+
+// A text of at most two lines with "more" below it when there is more; "less" after the whole text. The link has a
+// line of its own, so it never covers the text (docs/ui-rules.md).
+export component Clamp inherits Rectangle {
+    in property <string> text;
+    in property <bool> open;
+    in property <length> font-size: 12px;
+    in property <color> text-color: C.muted;
+    callback toggle();
+    property <length> two-lines: 2 * self.font-size * 1.4;
+    property <bool> long: full.preferred-height > two-lines + 1px;
+    property <length> text-h: open || !long ? full.preferred-height : two-lines;
+    height: text-h + (long ? 17px : 0);
+    full := Text {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        text: root.text;
+        wrap: word-wrap;
+        font-size: root.font-size;
+        visible: false;
+    }
+    Label {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: root.text-h;
+        text: root.text;
+        wrap: word-wrap;
+        overflow: elide;
+        // Shortened on purpose, with "more" below.
+        may-elide: !root.open;
+        font-size: root.font-size;
+        color: root.text-color;
+        vertical-alignment: top;
+    }
+    if long: Link {
+        x: 0;
+        y: root.text-h + 1px;
+        height: 16px;
+        text: root.open ? "less" : "more";
+        font-size: 11px;
+        vertical-alignment: center;
+        clicked => { root.toggle(); }
     }
 }

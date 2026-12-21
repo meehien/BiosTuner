@@ -2,6 +2,10 @@
 
 What each version added, with the issue it came from.
 
+## 0.12.0 (#27)
+- The UI now follows written rules for how text behaves and where things go (ui-rules.md in docs, #27). Text wraps where it used to be cut, and only the tree, the breadcrumbs and the overview cells shorten it because their width is fixed, so they show the whole text on hover. A test opens every page and dialog at three window widths and fails when a text is cut, lies on another text or leaves the window, which happened 4867 times at 1080 px before this change.
+- The status bar shows where the values come from, the drive with its profiles, the changes not saved and the CPU, and it adds a warning only when something is wrong. Its items open what they name when clicked.
+
 ## 0.11.1 (#26)
 - No menu of the tree is open when the app starts (#26), because AMD Overclocking was open at every start through a default that came over from the Svelte UI and pushed the other menus down. A menu still opens by itself when one of its pages is opened, so the tree shows where a page is.
 

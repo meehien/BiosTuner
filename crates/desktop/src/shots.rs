@@ -1,5 +1,5 @@
 //! Screenshots of the window with the stand-in backend (src/mock.rs), drawn by Slint's software renderer without a
-//! display: `biostuner-shots OUT [scale]`. For the README pictures and to look at a change.
+//! display: `biostuner-shots OUT [scale] [width]`. For the README pictures and to look at a change.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -52,6 +52,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let out = std::path::PathBuf::from(args.get(1).cloned().unwrap_or_else(|| ".".into()));
     let scale: f32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1.0);
+    let width: f32 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(1360.0);
     std::fs::create_dir_all(&out).expect("folder");
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(Headless(window.clone()))).expect("platform");
@@ -62,7 +63,7 @@ fn main() {
     app.now = || 1797689136 + 33 * 3600;
     install(app);
     wire::wire(&ui);
-    let (w, h) = ((1360.0 * scale) as u32, (860.0 * scale) as u32);
+    let (w, h) = ((width * scale) as u32, (860.0 * scale) as u32);
     window.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: scale });
     window.set_size(slint::PhysicalSize::new(w, h));
     ui.show().expect("show");
@@ -73,35 +74,38 @@ fn main() {
     s.shot("02-ai-tweaker");
     with_app(|a| a.nav_go("form:aod/0x104"));
     s.shot("03-pbo");
+    with_app(|a| a.nav_go("form:setup/0x2F7D"));
+    s.shot("04-advanced-memory-voltages");
     with_app(|a| a.search("curve optimizer"));
-    s.shot("04-search");
+    s.shot("05-search");
     with_app(|a| a.nav_go("firmware"));
-    s.shot("05-bios-update");
+    s.shot("06-bios-update");
+    with_app(|a| a.fw_download("1817"));
+    s.shot("07-bios-update-checked");
     with_app(|a| a.nav_go("profiles"));
-    s.shot("06-profiles");
+    s.shot("08-profiles");
     with_app(|a| a.nav_go("snapshots"));
     with_app(|a| a.compare_snap("2026-12-19_14-05-36"));
-    s.shot("07-snapshots");
+    s.shot("09-snapshots");
     with_app(|a| a.nav_go("settings"));
-    s.shot("08-settings");
+    s.shot("10-settings");
     with_app(|a| {
         a.nav_go("form:aod/0x104");
         a.setting_commit("aod/0x9F", "200000");
     });
     with_app(|a| a.open_save());
-    s.shot("09-save-dialog");
+    s.shot("11-save-dialog");
     with_app(|a| {
         a.dialog_close();
         a.nav_go("overview");
     });
-    s.shot("10-overview-with-a-change");
+    s.shot("12-overview-with-a-change");
     with_app(|a| {
         a.card_press("bios", 40.0, 10.0);
         a.card_drag(300.0, 230.0);
         a.card_drag(560.0, 240.0);
     });
-    s.shot("11-moving-a-card");
+    s.shot("13-moving-a-card");
     with_app(|a| a.card_release());
-    s.shot("12-card-moved");
     drop(ui);
 }
