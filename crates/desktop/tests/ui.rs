@@ -7,7 +7,7 @@ use std::sync::Arc;
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use slint::ComponentHandle;
 
-use biostuner_desktop::app::{App, PV, install, read_app, with_app};
+use biostuner_desktop::app::{App, PV, View, install, read_app, with_app};
 use biostuner_desktop::mock::Mock;
 use biostuner_desktop::{AppWindow, wire};
 
@@ -274,4 +274,38 @@ fn search_lists_name_matches_first() {
     let first_help_only = names.iter().position(|n| !n.contains("curve optimizer")).unwrap_or(names.len());
     assert!(first_help_only > 0, "{names:?}");
     assert!(names[first_help_only..].iter().all(|n| !n.contains("curve optimizer")), "a name match after a help match: {names:?}");
+}
+
+#[test]
+fn back_and_forward() {
+    let (ui, _) = open(1360.0, Mock::new());
+    assert!(!ui.get_can_back() && !ui.get_can_forward());
+    with_app(|a| a.nav_go("form:aod/0x104"));
+    with_app(|a| a.nav_go("firmware"));
+    settle();
+    assert!(ui.get_can_back() && !ui.get_can_forward());
+    click(&ui, "Back");
+    assert_eq!(read_app(|a| a.current_view()), View::Form("aod/0x104".into()));
+    click(&ui, "Back");
+    assert_eq!(read_app(|a| a.current_view()), View::Overview);
+    assert!(!ui.get_can_back() && ui.get_can_forward());
+    click(&ui, "Forward");
+    assert_eq!(read_app(|a| a.current_view()), View::Form("aod/0x104".into()));
+    // A new page after going back drops the pages ahead.
+    with_app(|a| a.nav_go("settings"));
+    settle();
+    assert!(!ui.get_can_forward());
+    with_app(|a| a.back());
+    assert_eq!(read_app(|a| a.current_view()), View::Form("aod/0x104".into()));
+    // The same page twice is one step.
+    with_app(|a| a.nav_go("profiles"));
+    with_app(|a| a.nav_go("profiles"));
+    with_app(|a| a.back());
+    assert_eq!(read_app(|a| a.current_view()), View::Form("aod/0x104".into()));
+    // The buttons sit right before the search box, inside the title bar.
+    let back = rect(&one(&ui, "Back"));
+    let fwd = rect(&one(&ui, "Forward"));
+    let search = rect(&one(&ui, "Search settings"));
+    assert!(back.0 + back.2 <= fwd.0 && fwd.0 + fwd.2 <= search.0 - 6.0, "back {back:?} forward {fwd:?} search {search:?}");
+    assert!(back.0 > 100.0 && back.1 >= 0.0 && back.1 + back.3 <= 32.0, "back {back:?}");
 }

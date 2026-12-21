@@ -169,6 +169,10 @@ export component AppWindow inherits Window {
     // ---- tree
     in property <[NavRow]> nav;
     callback nav-go(string);
+    in property <bool> can-back;
+    in property <bool> can-forward;
+    callback nav-back();
+    callback nav-forward();
     callback nav-twist(string);
 
     // ---- search
@@ -311,6 +315,14 @@ export component AppWindow inherits Window {
                 search-input.focus();
                 return accept;
             }
+            if (event.modifiers.alt && event.text == Key.LeftArrow) {
+                root.nav-back();
+                return accept;
+            }
+            if (event.modifiers.alt && event.text == Key.RightArrow) {
+                root.nav-forward();
+                return accept;
+            }
             if (event.text == Key.Escape && root.has-dialog) {
                 root.dialog-close();
                 return accept;
@@ -341,13 +353,40 @@ export component AppWindow inherits Window {
                 Rectangle { y: parent.height - 1px; height: 1px; background: C.line; }
                 // The side columns are never narrower than their contents; the search takes what is left (up to
                 // 520 px), 12 px from both.
-                property <length> left-w: 10px + 16px + 8px + appname.preferred-width + 10px;
+                // The app's name, then back and forward right before the search box.
+                property <length> left-w: 10px + 16px + 8px + appname.preferred-width + 16px + 2 * 28px + 2px + 8px;
                 property <length> right-w: rightbox.preferred-width;
                 property <length> search-w: max(160px, min(520px, root.width - 24px - 2 * max(left-w, right-w)));
                 property <length> rest: root.width - 24px - search-w;
                 property <length> left-col: rest / 2 >= right-w && rest / 2 >= left-w ? rest / 2 : rest - right-w;
                 Image { x: 10px; y: 8px; width: 16px; height: 16px; source: @image-url("../icon.png"); }
                 appname := Text { x: 34px; height: 32px; vertical-alignment: center; text: "BiosTuner"; font-size: 12px; color: C.strong; }
+                // back and forward, as in VS Code
+                HorizontalLayout {
+                    x: left-col + 12px - 8px - self.width;
+                    y: 4px;
+                    width: 2 * 28px + 2px;
+                    height: 24px;
+                    spacing: 2px;
+                    for b in [
+                        { d: Icons.back, on: root.can-back, tip: "Back (Alt+Left)", label: "Back" },
+                        { d: Icons.forward, on: root.can-forward, tip: "Forward (Alt+Right)", label: "Forward" },
+                    ]: Rectangle {
+                        width: 28px;
+                        border-radius: 4px;
+                        background: bta.has-hover && b.on ? C.hover : transparent;
+                        accessible-role: button;
+                        accessible-label: b.label;
+                        accessible-enabled: b.on;
+                        accessible-action-default => { if (b.on) { if (b.label == "Back") { root.nav-back(); } else { root.nav-forward(); } } }
+                        Icon { d: b.d; size: 16px; round: true; color: b.on ? (bta.has-hover ? C.strong : C.text) : #555555; }
+                        bta := TouchArea {
+                            mouse-cursor: b.on ? pointer : default;
+                            clicked => { if (b.on) { if (b.label == "Back") { root.nav-back(); } else { root.nav-forward(); } } }
+                        }
+                        TipOn { tip: b.tip; hover: bta.has-hover; at-x: bta.absolute-position.x + bta.mouse-x; at-y: 30px; }
+                    }
+                }
                 // search
                 Rectangle {
                     x: left-col + 12px;
