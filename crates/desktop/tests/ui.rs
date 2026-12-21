@@ -309,3 +309,18 @@ fn back_and_forward() {
     assert!(back.0 + back.2 <= fwd.0 && fwd.0 + fwd.2 <= search.0 - 6.0, "back {back:?} forward {fwd:?} search {search:?}");
     assert!(back.0 > 100.0 && back.1 >= 0.0 && back.1 + back.3 <= 32.0, "back {back:?}");
 }
+
+#[test]
+fn tree_starts_closed() {
+    let (ui, _) = open(1360.0, Mock::new());
+    use slint::Model;
+    let rows = |ui: &AppWindow| ui.get_nav().iter().collect::<Vec<_>>();
+    let start = rows(&ui);
+    assert!(start.iter().all(|r| r.depth == 0 && !r.open), "{:?}", start.iter().filter(|r| r.depth > 0 || r.open).map(|r| r.label.to_string()).collect::<Vec<_>>());
+    // Opening a page opens the menus above it.
+    with_app(|a| a.nav_go("form:aod/0x104"));
+    settle();
+    let now = rows(&ui);
+    assert!(now.iter().any(|r| r.label == "AMD Overclocking" && r.open));
+    assert!(now.iter().any(|r| r.depth > 0 && r.on));
+}

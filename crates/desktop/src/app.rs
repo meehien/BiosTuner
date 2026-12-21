@@ -375,7 +375,8 @@ impl App {
             query: String::new(),
             show_hidden: false,
             filter: 0,
-            expanded: ["aod/0x100".to_string()].into_iter().collect(),
+            // Every menu starts closed; opening a page opens the menus above it.
+            expanded: HashSet::new(),
             busy: String::new(),
             saved: None,
             dialog: None,
