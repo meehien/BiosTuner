@@ -85,6 +85,16 @@ fn faults(ui: &AppWindow, view: &str) -> Vec<String> {
     let all = texts(ui);
     let win = ui.window().size().to_logical(ui.window().scale_factor());
     let mut out = vec![];
+    // Buttons: at least 24x24 px (WCAG 2.2 target size; docs/ui-rules.md), shown or revealed on hover.
+    for b in ElementHandle::find_by_element_type_name(ui, "Rectangle")
+        .chain(ElementHandle::find_by_element_type_name(ui, "TouchArea"))
+        .filter(|e| e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button))
+    {
+        let s = b.size();
+        if s.width > 0.5 && (s.width < 23.5 || s.height < 23.5) {
+            out.push(format!("{view}: small button {:?}: {:.0}x{:.0}", b.accessible_label().unwrap_or_default(), s.width, s.height));
+        }
+    }
     for t in &all {
         if t.cut {
             out.push(format!("{view}: cut: {:?} at {:.0},{:.0} {:.0}x{:.0}", t.text, t.x, t.y, t.w, t.h));

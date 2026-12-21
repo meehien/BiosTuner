@@ -2,6 +2,9 @@
 
 What each version added, with the issue it came from.
 
+## 0.12.1 (#28)
+- The move and close buttons of a card no longer flicker or hide under the pointer (#28), because the hover area of a card now holds them. They are two 24x24 px buttons at the top right which fade in, and every other button of the UI is at least 24 px as well. A test moves the pointer onto the buttons of a card and of a setting to check that they stay, and the layout test fails on any button that is smaller.
+
 ## 0.12.0 (#27)
 - The UI now follows written rules for how text behaves and where things go (ui-rules.md in docs, #27). Text wraps where it used to be cut, and only the tree, the breadcrumbs and the overview cells shorten it because their width is fixed, so they show the whole text on hover. A test opens every page and dialog at three window widths and fails when a text is cut, lies on another text or leaves the window, which happened 4867 times at 1080 px before this change.
 - The status bar shows where the values come from, the drive with its profiles, the changes not saved and the CPU, and it adds a warning only when something is wrong. Its items open what they name when clicked.

@@ -70,6 +70,10 @@ fn main() {
     with_app(|a| a.start());
     let s = Shooter { window: window.clone(), out, w, h };
     s.shot("01-overview");
+    // the pointer on the first card: its move and close buttons show
+    window.dispatch_event(slint::platform::WindowEvent::PointerMoved { position: slint::LogicalPosition::new(width.min(1360.0) * 0.32, 300.0) });
+    s.shot("01b-overview-card-hovered");
+    window.dispatch_event(slint::platform::WindowEvent::PointerExited);
     with_app(|a| a.nav_go("form:setup/0x2714"));
     s.shot("02-ai-tweaker");
     with_app(|a| a.nav_go("form:aod/0x104"));

@@ -324,3 +324,63 @@ fn tree_starts_closed() {
     assert!(now.iter().any(|r| r.label == "AMD Overclocking" && r.open));
     assert!(now.iter().any(|r| r.depth > 0 && r.on));
 }
+
+/// Moves the pointer to a point of the window and lets the fades run.
+fn hover_at(ui: &AppWindow, x: f32, y: f32) {
+    ui.window().dispatch_event(slint::platform::WindowEvent::PointerMoved { position: slint::LogicalPosition::new(x, y) });
+    for _ in 0..4 {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(100));
+        settle();
+    }
+}
+
+fn center(e: &ElementHandle) -> (f32, f32) {
+    let (p, s) = (e.absolute_position(), e.size());
+    (p.x + s.width / 2.0, p.y + s.height / 2.0)
+}
+
+/// The buttons a card shows on hover stay shown while the pointer is on them or anywhere else on the card
+/// (a hover area that does not contain them loses the hover to them, #28), and hide when the pointer leaves.
+#[test]
+fn card_buttons_stay_under_the_pointer() {
+    let (ui, _) = open(1360.0, Mock::new());
+    let close = one(&ui, "Remove BIOS from the overview");
+    let grip = one(&ui, "Move BIOS");
+    for (name, b) in [("close", &close), ("move", &grip)] {
+        let s = b.size();
+        assert!(s.width >= 23.5 && s.height >= 23.5, "{name} {}x{}", s.width, s.height);
+    }
+    let card: Vec<_> = ElementHandle::find_by_accessible_label(&ui, "BIOS").filter(|e| e.accessible_role() == Some(AccessibleRole::Groupbox)).collect();
+    let (cx, cy) = center(&card[0]);
+    hover_at(&ui, cx, cy);
+    assert!(close.computed_opacity() > 0.9, "shown on the card: {}", close.computed_opacity());
+    let (bx, by) = center(&close);
+    hover_at(&ui, bx, by);
+    assert!(close.computed_opacity() > 0.9, "shown under the pointer: {}", close.computed_opacity());
+    let (gx, gy) = center(&grip);
+    hover_at(&ui, gx, gy);
+    assert!(grip.computed_opacity() > 0.9 && close.computed_opacity() > 0.9, "shown with the pointer on the grip");
+    // a row and a link of the card keep them too
+    let (lx, ly) = center(&one(&ui, "Update"));
+    hover_at(&ui, lx, ly);
+    assert!(close.computed_opacity() > 0.9, "shown with the pointer on a link of the card");
+    hover_at(&ui, 5.0, 845.0);
+    assert!(close.computed_opacity() < 0.1, "hidden off the card: {}", close.computed_opacity());
+}
+
+/// The copy button of a setting stays shown with the pointer on it, on the name or on the "more" link (#28).
+#[test]
+fn copy_button_stays_under_the_pointer() {
+    let (ui, _) = open(1360.0, Mock::new());
+    with_app(|a| a.nav_go("form:setup/0x2714"));
+    settle();
+    let copy = one(&ui, "Copy “Ai Overclock Tuner”");
+    let s = copy.size();
+    assert!(s.width >= 23.5 && s.height >= 23.5, "{}x{}", s.width, s.height);
+    let (x, y) = center(&copy);
+    hover_at(&ui, x, y);
+    assert!(copy.computed_opacity() > 0.9, "shown under the pointer: {}", copy.computed_opacity());
+    let (mx, my) = center(&one(&ui, "more"));
+    hover_at(&ui, mx, my);
+    assert!(copy.computed_opacity() > 0.9, "shown with the pointer on more: {}", copy.computed_opacity());
+}
