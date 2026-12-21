@@ -89,7 +89,8 @@ export component Card inherits Rectangle {
     accessible-role: groupbox;
     accessible-label: c.title;
 
-    hover := TouchArea { }
+    // The hover area holds the whole card: a TouchArea keeps has-hover over its own children only (docs/ui-rules.md).
+    hover := TouchArea {
     TipOn {
         tip: c.has-head && (hl-label.clipped || hl-cap.clipped) ? (c.label + (c.cap != "" ? " · " + c.cap : "")) : "";
         hover: hover.has-hover;
@@ -99,13 +100,12 @@ export component Card inherits Rectangle {
 
     // ---- title row: the grip, the icon and the title are the drag handle.
     property <length> head-y: pad-t;
-    Icon { x: 1px; y: head-y + 3px; d: "M6 4.6a.6.6 0 1 0 0-1.2a.6.6 0 1 0 0 1.2z M10 4.6a.6.6 0 1 0 0-1.2a.6.6 0 1 0 0 1.2z M6 8.6a.6.6 0 1 0 0-1.2a.6.6 0 1 0 0 1.2z M10 8.6a.6.6 0 1 0 0-1.2a.6.6 0 1 0 0 1.2z M6 12.6a.6.6 0 1 0 0-1.2a.6.6 0 1 0 0 1.2z M10 12.6a.6.6 0 1 0 0-1.2a.6.6 0 1 0 0 1.2z"; size: 12px; color: grip.has-hover ? C.accent2 : C.faint; fill-color: grip.has-hover ? C.accent2 : C.faint; opacity: hover.has-hover || root.dragging ? 1 : 0; }
     Icon { x: pad-x; y: head-y + 2.5px; d: c.icon; size: 13px; color: C.muted; }
     title := Label {
         x: pad-x + indent;
         y: head-y;
         height: title-h;
-        width: min(self.preferred-width, root.width - self.x - 120px);
+        width: min(self.preferred-width, root.width - self.x - 140px);
         vertical-alignment: center;
         text: c.title;
         font-size: 11px;
@@ -147,9 +147,12 @@ export component Card inherits Rectangle {
         }
     }
     TipOn { tip: title.clipped ? c.title : "Drag to move"; hover: grip.has-hover && !root.dragging; at-x: grip.absolute-position.x + grip.mouse-x; at-y: grip.absolute-position.y + 26px; }
-    // Open, then the close button in its own slot at the right edge (shown while the pointer is over the card).
+    // Open, then the move and close buttons: 24x24 px with 16 px icons in a place kept for them at the top right,
+    // faded in while the card is hovered (Atlassian's drag handles, WCAG 2.2 target size; docs/ui-rules.md).
+    property <length> btn-y: head-y + title-h / 2 - 12px;
+    property <bool> show-btns: (hover.has-hover && !root.dragging) || c.lifted;
     if c.has-open: Link {
-        x: root.width - pad-x - 15px - self.preferred-width - 6px;
+        x: root.width - 8px - 2 * 24px - 2px - 8px - self.preferred-width;
         y: head-y;
         height: title-h;
         vertical-alignment: center;
@@ -157,15 +160,51 @@ export component Card inherits Rectangle {
         font-size: 12px;
         clicked => { root.open(); }
     }
+    move := Rectangle {
+        x: root.width - 8px - 2 * 24px - 2px;
+        y: hover.btn-y;
+        width: 24px;
+        height: 24px;
+        border-radius: 4px;
+        background: mta.has-hover ? C.hover : transparent;
+        opacity: hover.show-btns ? 1 : 0;
+        animate opacity { duration: 120ms; }
+        accessible-role: button;
+        accessible-label: "Move " + c.title;
+        Icon {
+            d: "M6 4.6a.6.6 0 1 0 0-1.2a.6.6 0 1 0 0 1.2z M10 4.6a.6.6 0 1 0 0-1.2a.6.6 0 1 0 0 1.2z M6 8.6a.6.6 0 1 0 0-1.2a.6.6 0 1 0 0 1.2z M10 8.6a.6.6 0 1 0 0-1.2a.6.6 0 1 0 0 1.2z M6 12.6a.6.6 0 1 0 0-1.2a.6.6 0 1 0 0 1.2z M10 12.6a.6.6 0 1 0 0-1.2a.6.6 0 1 0 0 1.2z";
+            size: 16px;
+            color: mta.has-hover ? C.text : C.muted;
+            fill-color: mta.has-hover ? C.text : C.muted;
+        }
+        // The same drag as the title row.
+        mta := TouchArea {
+            mouse-cursor: root.dragging ? grabbing : grab;
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                    root.press(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                } else if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
+                    root.release();
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    root.drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+        }
+        TipOn { tip: "Drag to move"; hover: mta.has-hover && !root.dragging; at-x: mta.absolute-position.x + mta.mouse-x; at-y: mta.absolute-position.y + 28px; }
+    }
     IconBtn {
-        x: root.width - pad-x - 15px;
-        y: head-y;
-        size: 18px;
-        icon-size: 12px;
+        x: root.width - 8px - 24px;
+        y: hover.btn-y;
+        size: 24px;
+        icon-size: 16px;
         icon: "M4.5 4.5l7 7M11.5 4.5l-7 7";
         tip: "Remove from the overview";
         label: "Remove " + c.title + " from the overview";
-        opacity: hover.has-hover && !root.dragging ? 1 : 0;
+        opacity: hover.show-btns ? 1 : 0;
+        animate opacity { duration: 120ms; }
         clicked => { root.remove(); }
     }
 
@@ -354,13 +393,14 @@ export component Card inherits Rectangle {
         if c.act-icon != "": VerticalLayout {
             alignment: center;
             IconBtn {
-                size: 20px;
-                icon-size: 12px;
+                size: 24px;
+                icon-size: 14px;
                 icon: c.act-icon;
                 tip: c.act-tip;
                 enabled: !c.act-busy;
                 clicked => { root.act(); }
             }
         }
+    }
     }
 }

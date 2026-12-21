@@ -14,15 +14,16 @@ export component CopyBtn inherits Rectangle {
     in property <bool> shown;
     callback copy();
     property <bool> done;
-    width: 20px;
-    height: 20px;
+    width: 24px;
+    height: 24px;
     border-radius: 4px;
     background: ta.has-hover ? C.hover : transparent;
     opacity: shown || done ? 1 : 0;
+    animate opacity { duration: 120ms; }
     accessible-role: button;
     accessible-label: label;
     accessible-action-default => { copy(); }
-    Icon { d: done ? Icons.check : Icons.copy; size: 12px; color: done ? C.ok : ta.has-hover ? C.text : C.faint; }
+    Icon { d: done ? Icons.check : Icons.copy; size: 14px; color: done ? C.ok : ta.has-hover ? C.text : C.faint; }
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => {
@@ -35,7 +36,7 @@ export component CopyBtn inherits Rectangle {
         running: root.done;
         triggered => { root.done = false; }
     }
-    TipOn { tip: done ? "Copied" : label; hover: ta.has-hover; at-x: ta.absolute-position.x + ta.mouse-x; at-y: ta.absolute-position.y + 24px; }
+    TipOn { tip: done ? "Copied" : label; hover: ta.has-hover; at-x: ta.absolute-position.x + ta.mouse-x; at-y: ta.absolute-position.y + 28px; }
 }
 
 export component SettingRow inherits Rectangle {
@@ -58,7 +59,7 @@ export component SettingRow inherits Rectangle {
     height: lay.preferred-height;
     accessible-role: groupbox;
     accessible-label: name;
-    hover := TouchArea { }
+    hover := TouchArea { 
     if s.pending: Rectangle { x: 0; y: 6px; width: 3px; height: parent.height - 12px; border-radius: 2px; background: C.pending; }
     // Segments fit when their labels and padding fit the column; else the choice is a list (measured, not guessed).
     Rectangle {
@@ -160,14 +161,14 @@ export component SettingRow inherits Rectangle {
             width: ctl-w;
             alignment: center;
             spacing: 3px;
-            if s.ctl == "seg" && root.seg-fits: Seg {
+            if s.ctl == "seg" && hover.seg-fits: Seg {
                 options: s.options;
                 selected: s.selected;
                 enabled: !s.disabled;
                 label: root.name;
                 picked(i) => { root.pick(s.id, i); }
             }
-            if s.ctl == "select" || (s.ctl == "seg" && !root.seg-fits): Select {
+            if s.ctl == "select" || (s.ctl == "seg" && !hover.seg-fits): Select {
                 options: s.options;
                 selected: s.selected;
                 current: s.value;
@@ -253,6 +254,7 @@ export component SettingRow inherits Rectangle {
         }
     }
     Rectangle { y: parent.height - 1px; height: 1px; background: C.line; }
+    }
 }
 
 // AMD Overclocking's per-core Curve Optimizer as one signed number per core (-12 = Negative 12), the way it is tuned,

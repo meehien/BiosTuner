@@ -1,6 +1,6 @@
 # Layout rules of the UI
 
-These are the rules every page and dialog of BiosTuner follows. The test layout.rs of the desktop crate checks them by opening every page and dialog at window widths of 1080, 1360 and 1920 px. It fails on any text that is cut, overlaps another text or leaves the window.
+These are the rules every page and dialog of BiosTuner follows. The test layout.rs of the desktop crate checks them by opening every page and dialog at window widths of 1080, 1360 and 1920 px. It fails on any text that is cut, overlaps another text or leaves the window, and on any button smaller than 24x24 px.
 
 ## Text
 
@@ -15,6 +15,8 @@ A box takes the height of what it holds. Boxes side by side (the cards of the BI
 ## Placement
 
 The buttons of a page go in its head, right aligned and level with the bottom of the title block. When the title block would get less than 320 px the buttons go on a line of their own below it, again right aligned. The buttons of a card or a dialog go at its bottom right with the main one last, and those of a row at its right end, centred on it. Marks of a name (the lock, the changed chip, copy) follow the name. Values and marks of a row whose name wraps align with its first line.
+
+A button is at least 24x24 px, which is the target size of WCAG 2.2, and an icon in it is 14 or 16 px. Buttons that show only on hover (move and close of a card, copy of a name) fade in over 120 ms in a place that is always kept for them, so nothing moves when they show. The area that shows them on hover holds them as its children, since a TouchArea of Slint keeps its hover only over its own children and loses it to one next to it. A card is moved by its title row or by its move button, as Atlassian and PatternFly do for cards.
 
 A list of checks or values has one item per line. A row of short items (chips, the tools of a page) stays on one line, as long as it fits.
 
