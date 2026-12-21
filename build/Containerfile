@@ -1,9 +1,9 @@
-# Build environment for BiosTuner: the Windows exe is cross-compiled with MinGW (x86_64-pc-windows-gnu), the UI is
-# built with Node and checked in Chromium (build/ui-shots.js), the settings catalogue is made with Python
+# Build environment for BiosTuner: the Windows exes are cross-compiled with MinGW (x86_64-pc-windows-gnu), the window
+# is checked on the testing backend of Slint (fontconfig and the Noto fonts for its text), the settings catalogue is made with Python
 # (tools/make-catalog.py) from IFRExtractor-RS dumps of the BIOS.
 FROM docker.io/library/rust:1-slim-trixie
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64 nodejs npm chromium fonts-noto-core \
+      gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64 fonts-noto-core \
       python3 curl unzip ca-certificates pkg-config libfontconfig-dev \
     && rm -rf /var/lib/apt/lists/* \
     && rustup target add x86_64-pc-windows-gnu

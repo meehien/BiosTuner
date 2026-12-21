@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-//! BiosTuner (Slint UI): the BIOS settings of the PC from Windows, saved as ASUS .CMO profiles for the BIOS to load,
+//! BiosTuner: the BIOS settings of the PC from Windows, saved as ASUS .CMO profiles for the BIOS to load,
 //! and ASUS's BIOS files put on a drive for EZ Flash 3. Runs elevated (its manifest asks for it), as reading the
 //! firmware variables needs an administrator. Frameless: the title bar is drawn by the app; Windows 11 adds the
 //! shadow and the rounded corners.

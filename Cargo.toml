@@ -1,11 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/cli", "crates/app", "crates/desktop"]
-# The app is Windows only (WebView2): plain `cargo build/test` covers the rest.
+members = ["crates/core", "crates/cli", "crates/desktop"]
+# The app (crates/desktop) needs a window system and fontconfig on Linux, so it is built by name.
 default-members = ["crates/core", "crates/cli"]
 
 [workspace.package]
-version = "0.10.0"
+version = "0.11.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 

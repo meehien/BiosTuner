@@ -1,5 +1,4 @@
-"""Draws the app icon into crates/app/icons (icon.png and a multi-size icon.ico) and the same mark as
-ui/public/logo.svg: a blue chip with pins on a dark rounded square (the tile of GarminSync's icon), and from 32 px up
+"""Draws the app icon into crates/desktop (icon.png for the window and a multi-size icon.ico for the exe): a blue chip with pins on a dark rounded square (the tile of GarminSync's icon), and from 32 px up
 three white slider lines with knobs on the chip (tuning). Run from the repository root: python3 build/make-icon.py"""
 import struct
 import zlib
@@ -86,19 +85,7 @@ offset = 6 + 16 * len(sizes)
 for s, d in zip(sizes, images):
     ico += struct.pack("<BBBBHHII", s % 256, s % 256, 0, 0, 1, 32, len(d), offset)
     offset += len(d)
-open("crates/app/icons/icon.ico", "wb").write(ico + b"".join(images))
-open("crates/app/icons/icon.png", "wb").write(png(512))
+open("crates/desktop/icon.ico", "wb").write(ico + b"".join(images))
+open("crates/desktop/icon.png", "wb").write(png(512))
 
-svg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
-<defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#343438"/><stop offset="1" stop-color="#141416"/></linearGradient>
-<linearGradient id="c" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#269cde"/><stop offset="1" stop-color="#0062a0"/></linearGradient></defs>
-<rect width="16" height="16" rx="3.5" fill="url(#t)"/>
-<g fill="#6eaad2">""" + "".join(
-    f'<rect x="{5.36 + k * 1.76 - 0.4:.2f}" y="2.7" width="0.8" height="1.6"/><rect x="{5.36 + k * 1.76 - 0.4:.2f}" y="11.7" width="0.8" height="1.6"/>'
-    f'<rect x="2.7" y="{5.36 + k * 1.76 - 0.4:.2f}" width="1.6" height="0.8"/><rect x="11.7" y="{5.36 + k * 1.76 - 0.4:.2f}" width="1.6" height="0.8"/>'
-    for k in range(4)) + """</g>
-<rect x="4.3" y="4.3" width="7.4" height="7.4" rx="1" fill="url(#c)"/>
-</svg>
-"""
-open("ui/public/logo.svg", "w").write(svg)
 print("icons written")

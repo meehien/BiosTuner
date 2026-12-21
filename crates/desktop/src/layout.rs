@@ -164,7 +164,7 @@ mod tests {
         assert_eq!(one["co"], (3, 0));
     }
 
-    /// 1500 random moves at 1 to 5 columns never put two cards on one cell (build/layout-test.mjs did the same).
+    /// 1500 random moves at 1 to 5 columns never put two cards on one cell (as build/layout-test.mjs did for the Tauri UI).
     #[test]
     fn random_moves_stay_valid() {
         let cards = ids(&["bios", "cpu", "pbo", "co", "memory", "snapshots", "profiles", "form:a", "form:b"]);

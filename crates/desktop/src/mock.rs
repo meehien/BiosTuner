@@ -1,4 +1,4 @@
-//! Stand-in backend for the tests and screenshots (the Rust form of build/ui-mock.js): the real catalogue of BIOS
+//! Stand-in backend for the tests and screenshots (build/ui-mock.js of the Tauri UI up to 0.10, in Rust): the real catalogue of BIOS
 //! 1805, this PC's values (build/mock-values.json, made with `BiosTuner-cli values --nvram <snapshot>`), CPU readings
 //! like this 9950X3D at the desktop, two profiles, two snapshots and ASUS's list of three versions.
 

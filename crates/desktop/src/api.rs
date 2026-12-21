@@ -1,4 +1,4 @@
-//! What the UI asks of the program: the same commands the Tauri app had, as one trait. `real::Real` reads the BIOS
+//! What the UI asks of the program, as one trait (the commands of the Tauri app up to 0.10). `real::Real` reads the BIOS
 //! and the drives; `mock::Mock` (feature "mock") answers with this PC's values for the tests and the screenshots.
 
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,7 @@ use biostuner_core::snapshot::Manifest;
 use biostuner_core::state::Values;
 use biostuner_core::sys::System;
 
-/// settings.json in BiosTunerData. The Tauri app reads and writes the same file, so both keep one set of settings.
+/// settings.json in BiosTunerData, in the form the Tauri app up to 0.10 wrote, so its settings carry over.
 #[derive(Serialize, Deserialize, Clone, Default, Debug)]
 #[serde(default)]
 pub struct Settings {

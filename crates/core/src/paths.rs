@@ -1,4 +1,4 @@
-//! BiosTuner is portable: settings, snapshots, profiles, logs and the WebView2 profile of its window are in
+//! BiosTuner is portable: settings, snapshots, profiles, logs and downloaded BIOS files are in
 //! `BiosTunerData` next to the program, nothing goes to %APPDATA% or %LOCALAPPDATA%. Copying the folder moves the
 //! app with everything it keeps.
 
