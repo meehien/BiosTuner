@@ -20,6 +20,7 @@ fn capsules_give_the_built_in_catalogues() {
             continue;
         };
         let made = from_capsule(&bytes, v, "ROG STRIX X870-I GAMING WIFI").unwrap();
+        assert!(made.std_defaults > 0, "{v}: StdDefaults gives defaults");
         let want = Catalog::builtin_for(v).unwrap();
         assert_eq!(serde_json::to_value(&want.stores).unwrap(), serde_json::to_value(&made.catalog.stores).unwrap(), "{v}: stores");
         assert_eq!(serde_json::to_value(&want.forms).unwrap(), serde_json::to_value(&made.catalog.forms).unwrap(), "{v}: pages");

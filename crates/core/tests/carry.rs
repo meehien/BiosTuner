@@ -46,7 +46,18 @@ fn a_profile_of_1805_carried_to_1817_and_1681() {
         }
         if v == "1817" {
             assert!(c.left.is_empty(), "1817 has the layout of 1805");
+            // A BIOS that holds these values already gets nothing carried.
+            assert!(carry(&old, &then, &new, &then).carried.is_empty(), "nothing to carry onto the same values");
         }
+        // The new BIOS as its StdDefaults leave it (before the firmware sets anything at boot).
+        let leaves = biostuner_core::uefi::leaves(&cap);
+        let mut fresh = zeros(&new);
+        for (name, (_, body)) in biostuner_core::nvar::std_defaults(&leaves).unwrap() {
+            if let Some(s) = fresh.stores.get_mut(&name).filter(|s| s.data.len() == body.len()) {
+                s.data = body;
+            }
+        }
+        eprintln!("1805 -> {v} onto StdDefaults: {} carried", carry(&old, &then, &new, &fresh).carried.len());
         assert!(c.left.iter().all(|l| !l.why.contains("outside its store") && !l.why.contains("could not be read")));
     }
 }

@@ -3,7 +3,8 @@
 //! the user changed (shown by the BIOS, not at that version's default) goes to the same setting of the new version,
 //! on top of the BIOS as it is now. A setting is the same when it has the same id and prompt, else the same field
 //! of the same store, else the same prompt on a page of the same title. A choice keeps its option by name, a number
-//! must be in the new range. What cannot go over is listed with the reason.
+//! must be in the new range. A setting whose value the new BIOS holds already is left out, so the list has only what
+//! the carry-over changes. What cannot go over is listed with the reason.
 
 use std::collections::{HashMap, HashSet};
 
@@ -102,6 +103,11 @@ pub fn carry(old: &Catalog, then: &State, new: &Catalog, now: &State) -> Carry {
             leave(format!("BIOS {} has no such setting", new.bios));
             continue;
         };
+        // The new BIOS holds this value already (the firmware sets many AMD CBS values itself at boot): nothing to
+        // carry.
+        if shown(n, now).as_deref() == Some(value.as_str()) {
+            continue;
+        }
         if n.kind != it.kind {
             leave(format!("BIOS {} has it as another kind of setting", new.bios));
             continue;

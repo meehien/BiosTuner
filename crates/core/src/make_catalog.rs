@@ -1,6 +1,6 @@
 //! A settings catalogue made from ASUS's .CAP of a BIOS version, inside BiosTuner: the four setup modules give the
 //! pages, questions and conditions (ifr.rs), and the C typedefs the image carries give the field name, offset and
-//! size of every store field. Until BiosTuner 0.13 this was tools/make-catalog-from-capsule.sh with LongSoft's
+//! size of every store field, and StdDefaults the defaults the BIOS loads (nvar.rs). Until BiosTuner 0.13 this was tools/make-catalog-from-capsule.sh with LongSoft's
 //! UEFIExtract and IFRExtractor-RS and three Python scripts; this gives the same catalogue.
 
 use std::collections::{BTreeMap, HashMap};
@@ -122,7 +122,7 @@ fn int0(s: &str) -> Option<u32> {
 pub fn struct_fields(leaves: &[Leaf]) -> Result<Vec<Field>> {
     let mut general: Typedefs = HashMap::new();
     let mut family: Typedefs = HashMap::new();
-    for l in leaves {
+    for l in leaves.iter().filter(|l| l.kind != uefi::RAW_FILE) {
         if !l.data.windows(14).any(|w| w == b"typedef struct") {
             continue;
         }
@@ -170,10 +170,11 @@ pub fn fields_tsv(fields: &[Field]) -> String {
     fields.iter().map(|f| format!("{}\t{}\t{}\t{}\n", f.structure, f.path, f.offset, f.size)).collect()
 }
 
-/// What a capsule gives: the catalogue and the store fields it was made with.
+/// What a capsule gives: the catalogue, the store fields it was made with and how many defaults StdDefaults set.
 pub struct Made {
     pub catalog: Catalog,
     pub fields: Vec<Field>,
+    pub std_defaults: usize,
 }
 
 /// The catalogue of BIOS `bios` of `board` from its capsule (ASUS's .CAP).
@@ -188,7 +189,33 @@ pub fn from_capsule(cap: &[u8], bios: &str, board: &str) -> Result<Made> {
         let m = uefi::module(&leaves, prefix).with_context(|| format!("the setup module {prefix} ({key}) is not in the image"))?;
         sets.push(ifr::module_formset(key, m)?);
     }
-    Ok(Made { catalog: assemble(bios, board, sets, &fields)?, fields })
+    let mut catalog = assemble(bios, board, sets, &fields)?;
+    let defaults = crate::nvar::std_defaults(&leaves).context("no StdDefaults in the image")?;
+    let changed = std_defaults(&mut catalog, &defaults);
+    Ok(Made { catalog, fields, std_defaults: changed })
+}
+
+/// The defaults of the BIOS itself: every setting of a store StdDefaults holds (same name and GUID, same size) takes
+/// its value there as its default, when it is a value the setting takes. The other settings (AMD Overclocking, AMD PBS
+/// and text fields, which the firmware fills at boot) keep the default of their form. Returns how many defaults
+/// changed.
+pub fn std_defaults(cat: &mut Catalog, defaults: &BTreeMap<String, (String, Vec<u8>)>) -> usize {
+    let stores: HashMap<String, (String, Option<u32>)> = cat.stores.iter().map(|s| (s.name.clone(), (s.guid.to_uppercase(), s.size))).collect();
+    let mut changed = 0;
+    for it in cat.items.iter_mut().filter(|i| matches!(i.kind.as_str(), "oneof" | "check" | "numeric")) {
+        let (Some(store), Some(off)) = (it.store.as_deref(), it.offset) else { continue };
+        let (Some((guid, size)), Some((dguid, body))) = (stores.get(store), defaults.get(store)) else { continue };
+        if guid != dguid || size.is_some_and(|n| n as usize != body.len()) {
+            continue;
+        }
+        if let Some(v) = crate::state::get(body, off, it.size).filter(|v| it.accepts(*v))
+            && it.default != Some(v)
+        {
+            it.default = Some(v);
+            changed += 1;
+        }
+    }
+    changed
 }
 
 /// After a download: the catalogue of `version` for `board`, made from its capsule into `dir`
