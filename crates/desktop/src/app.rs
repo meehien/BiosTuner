@@ -729,6 +729,30 @@ impl App {
         self.subtree(fid).iter().filter(|f| self.show_hidden || !self.form_hidden(f)).map(|f| self.shown_items(f).len()).sum()
     }
 
+    /// With the hidden settings listed: how many of a page's the BIOS never shows.
+    fn extra_text(&self, fid: &str) -> String {
+        let n: usize = self.subtree(fid).iter().flat_map(|f| self.shown_items(f)).filter(|&k| self.cat().items[k].never_shown).count();
+        if self.show_hidden && n > 0 { format!(" The BIOS never shows {n} of them (violet).") } else { String::new() }
+    }
+
+    /// What the mark of a setting the BIOS never shows says: a setting of the same name can be in another menu.
+    fn never_shown_tip(&self, it: &Item) -> String {
+        let name = |i: &Item| i.prompt.trim_matches([' ', '-']).to_string();
+        let own = name(it);
+        let other = self.cat().items.iter().enumerate().find(|(k, i)| {
+            let v = self.d.vis[*k];
+            !i.never_shown && !v.hidden && name(i).eq_ignore_ascii_case(&own) && !i.form.as_deref().is_some_and(|f| self.crumbs(f).iter().any(|c| self.form_hidden(c)))
+        });
+        match other {
+            Some((_, i)) => format!("Hidden for every value of the other settings. The BIOS shows another setting of this name in {}.", self.path_text(i)),
+            None => "Hidden for every value of the other settings. The BIOS may ignore a change.".into(),
+        }
+    }
+
+    fn page_never_shown(&self, fid: &str) -> bool {
+        self.idx.forms.get(fid).is_some_and(|&k| self.cat().forms[k].never_shown)
+    }
+
     fn pending_under(&self, fid: &str) -> usize {
         let ids: HashSet<&str> = self.items_under(fid).into_iter().map(|k| self.cat().items[k].id.as_str()).collect();
         self.pending.iter().filter(|p| ids.contains(p.0.as_str())).count()
@@ -1765,7 +1789,7 @@ impl App {
                 };
                 let open = form.is_some_and(|f| self.expanded.contains(f));
                 let kids = form.map(|f| self.child_forms(f)).unwrap_or_default();
-                rows.push(NavRow { key: sv(key), label: sv(label), icon: sv(icon), depth: 0, on, inpath, pending: pending as i32, twist: !kids.is_empty(), open, head: false });
+                rows.push(NavRow { key: sv(key), label: sv(label), icon: sv(icon), depth: 0, on, inpath, pending: pending as i32, twist: !kids.is_empty(), open, head: false, extra: false });
                 if open && let Some(f) = form {
                     self.branch(f, 1, &on_form, &crumbs, &mut rows);
                 }
@@ -1789,6 +1813,7 @@ impl App {
                 twist: has_kids,
                 open,
                 head: false,
+                extra: self.page_never_shown(&k),
             });
             if open && depth < 3 {
                 self.branch(&k, depth + 1, on_form, crumbs, rows);
@@ -1860,6 +1885,8 @@ impl App {
             help_open: self.help_open.contains(&it.id),
             locked: readonly,
             unused: vis.unused,
+            extra: it.never_shown,
+            extra_tip: sv(if it.never_shown { self.never_shown_tip(it) } else { String::new() }),
             lock_tip: sv(if vis.unused { "An empty slot. The BIOS does not use it." } else if it.kind == "string" { "Text field without a numeric twin. Set in BIOS setup." } else { "Not stored in a .CMO. Set in BIOS setup." }),
             changed: !is_default && pending.is_none() && !vis.unused,
             changed_tip: sv(format!("BIOS default: {}", label_of(it, it.default))),
@@ -1970,7 +1997,7 @@ impl App {
         let title = self.form_title(&fid);
         ui.set_form_title(sv(&title));
         let note = root_note(&fid);
-        ui.set_form_sub(sv(format!("{}{} settings.", if note.is_empty() { String::new() } else { format!("{note} ") }, self.count_shown(&fid))));
+        ui.set_form_sub(sv(format!("{}{} settings.", if note.is_empty() { String::new() } else { format!("{note} ") }, self.count_shown(&fid)) + &self.extra_text(&fid)));
         ui.set_pinned(self.cards.contains(&format!("form:{fid}")));
         ui.set_filter(self.filter);
         let kids = self.child_forms(&fid);
@@ -1978,7 +2005,7 @@ impl App {
             .iter()
             .map(|k| {
                 let p = self.pending_under(k);
-                SubForm { key: sv(format!("form:{k}")), title: sv(self.form_title(k)), count: sv(format!("{} settings", self.count_shown(k))), pend: sv(if p > 0 { format!("{p} changing") } else { String::new() }) }
+                SubForm { key: sv(format!("form:{k}")), title: sv(self.form_title(k)), count: sv(format!("{} settings", self.count_shown(k))), pend: sv(if p > 0 { format!("{p} changing") } else { String::new() }), extra: self.page_never_shown(k) }
             })
             .collect();
         sync(&self.m.subforms, subs);

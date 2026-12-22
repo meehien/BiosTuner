@@ -410,7 +410,7 @@ pub fn formset(key: &str, ops: &[Op], strings: &HashMap<u16, String>) -> Formset
                     cur_form = Some(f.clone());
                     if !form_at.contains_key(&f) {
                         form_at.insert(f.clone(), forms.len());
-                        forms.push(Form { id: f, title: Some(text(strings, title)), parent: None, prompt: None, cond: vec![] });
+                        forms.push(Form { id: f, title: Some(text(strings, title)), parent: None, prompt: None, cond: vec![], never_shown: false });
                     }
                 }
             }
@@ -478,6 +478,7 @@ pub fn formset(key: &str, ops: &[Op], strings: &HashMap<u16, String>) -> Formset
                     wmi: None,
                     unused_if_zero: None,
                     internal: false,
+                    never_shown: false,
                 };
                 if c == 0x06 {
                     it.default = Some(if ok && d[11] & 0x01 != 0 { 1 } else { 0 });
@@ -519,14 +520,17 @@ pub fn formset(key: &str, ops: &[Op], strings: &HashMap<u16, String>) -> Formset
             stack.push((op.code, None));
         }
     }
-    for (parent, child, prompt, cond) in refs {
+    // A page's place is its first link; a link the BIOS never shows counts only when there is no other.
+    let refs: Vec<_> = refs.into_iter().map(|(p, c, t, cond)| (p, c, t, cond.into_iter().map(to_cond).collect::<Vec<Cond>>())).collect();
+    let (hidden, shown): (Vec<_>, Vec<_>) = refs.into_iter().partition(|r| crate::cond::never_shown(&r.3));
+    for (parent, child, prompt, cond) in shown.into_iter().chain(hidden) {
         if let Some(&k) = form_at.get(&child)
             && forms[k].parent.is_none()
             && Some(&child) != parent.as_ref()
         {
             forms[k].parent = parent;
             forms[k].prompt = Some(prompt);
-            forms[k].cond = cond.into_iter().map(to_cond).collect();
+            forms[k].cond = cond;
         }
     }
     fs.forms = forms;

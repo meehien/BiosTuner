@@ -57,6 +57,56 @@ pub fn eval(e: &[Value], get: &dyn Fn(&str) -> Option<u64>) -> bool {
     st.last().copied().unwrap_or(0) != 0
 }
 
+/// Whether an expression is true whatever the settings hold: evaluated without any value, where a comparison of a
+/// setting is unknown and only the constants decide. None: it depends on a value.
+pub fn constant(e: &[Value]) -> Option<bool> {
+    let mut st: Vec<Option<u64>> = Vec::new();
+    for op in e {
+        let a = op.as_array()?;
+        let name = a.first()?.as_str()?;
+        match name {
+            "eq" | "in" | "ref" => st.push(None),
+            // A setting compared with itself.
+            "eqid" => st.push((a.get(1) == a.get(2)).then_some(1)),
+            "const" => st.push(a.get(1)?.as_u64()),
+            "true" | "one" => st.push(Some(1)),
+            "false" | "zero" => st.push(Some(0)),
+            "ones" => st.push(Some(u64::MAX)),
+            "not" => {
+                let x = st.pop()?;
+                st.push(x.map(|x| (x == 0) as u64));
+            }
+            _ => {
+                let (b, x) = (st.pop()?, st.pop()?);
+                st.push(match (name, x, b) {
+                    ("and", Some(0), _) | ("and", _, Some(0)) => Some(0),
+                    ("or", Some(n), _) | ("or", _, Some(n)) if n != 0 => Some(1),
+                    (_, Some(x), Some(b)) => Some(match name {
+                        "and" => (x != 0 && b != 0) as u64,
+                        "or" => (x != 0 || b != 0) as u64,
+                        "==" => (x == b) as u64,
+                        "!=" => (x != b) as u64,
+                        ">=" => (x >= b) as u64,
+                        ">" => (x > b) as u64,
+                        "<=" => (x <= b) as u64,
+                        "<" => (x < b) as u64,
+                        "&" => x & b,
+                        "|" => x | b,
+                        _ => return None,
+                    }),
+                    _ => None,
+                });
+            }
+        }
+    }
+    (st.len() == 1).then(|| st[0])?.map(|x| x != 0)
+}
+
+/// Whether the conditions hide something for every value of the settings.
+pub fn never_shown(conds: &[Cond]) -> bool {
+    conds.iter().any(|c| c.t != "grayout" && constant(&c.e) == Some(true))
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Visibility {
     /// The setup screen would not show it.
@@ -109,5 +159,20 @@ mod tests {
         assert!(!eval(json!([["ref", "b"], ["const", 4], ["<"]]).as_array().unwrap(), &get));
         assert!(eval(json!([["eq", "missing", 0]]).as_array().unwrap(), &get));
         assert!(eval(json!([["true"]]).as_array().unwrap(), &get));
+    }
+
+    /// Only what holds for every value counts as constant.
+    #[test]
+    fn constants() {
+        let c = |e: Value| constant(e.as_array().unwrap());
+        assert_eq!(c(json!([["true"]])), Some(true));
+        assert_eq!(c(json!([["const", 0], ["const", 0], ["=="]])), Some(true));
+        assert_eq!(c(json!([["eq", "a", 0], ["true"], ["or"]])), Some(true));
+        assert_eq!(c(json!([["eq", "a", 0], ["true"], ["and"]])), None);
+        assert_eq!(c(json!([["eq", "a", 0], ["false"], ["and"]])), Some(false));
+        assert_eq!(c(json!([["eqid", "a", "a"]])), Some(true));
+        assert_eq!(c(json!([["eqid", "a", "b"]])), None);
+        assert_eq!(c(json!([["ref", "a"], ["const", 2], ["<"]])), None);
+        assert_eq!(c(json!([["eq", "a", 0], ["not"]])), None);
     }
 }

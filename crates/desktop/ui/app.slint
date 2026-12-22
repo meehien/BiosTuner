@@ -713,7 +713,7 @@ export component AppWindow inherits Window {
                                     vertical-alignment: center;
                                     text: n.head ? "" : n.label;
                                     font-size: n.depth > 0 ? 12px : 13px;
-                                    color: n.on || n.inpath ? C.strong : n.depth > 0 ? C.muted : C.text;
+                                    color: n.extra ? C.extra : n.on || n.inpath ? C.strong : n.depth > 0 ? C.muted : C.text;
                                     overflow: elide;
                                     // The tree has a fixed width: a long name is shortened and shown whole on hover.
                                     may-elide: true;
@@ -1022,7 +1022,7 @@ export component AppWindow inherits Window {
                                             padding-top: 10px;
                                             padding-bottom: 10px;
                                             spacing: 2px;
-                                            Label { text: f.title; color: C.strong; wrap: word-wrap; }
+                                            Label { text: f.title; color: f.extra ? C.extra : C.strong; wrap: word-wrap; }
                                             HorizontalLayout {
                                                 alignment: start;
                                                 Label { text: f.count; font-size: 12px; color: C.muted; }

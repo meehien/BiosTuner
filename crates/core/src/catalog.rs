@@ -54,6 +54,9 @@ pub struct Form {
     pub prompt: Option<String>,
     #[serde(default)]
     pub cond: Vec<Cond>,
+    /// The BIOS never shows this page, whatever the settings hold (classify.rs).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub never_shown: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -96,6 +99,9 @@ pub struct Item {
     /// Data of the firmware, not a setting: never shown (classify.rs).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub internal: bool,
+    /// The BIOS never shows this setting, whatever the settings hold, and shows it nowhere else (classify.rs).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub never_shown: bool,
 }
 
 impl Item {

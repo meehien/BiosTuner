@@ -278,6 +278,38 @@ fn a_profile_partly_in_the_bios() {
     assert!(shown(&ui, "Details"), "the profile row offers the list");
 }
 
+/// With the hidden settings on, the ones the BIOS never shows are marked, and only those: a value that hides a setting
+/// for now does not mark it, and neither does a visible twin.
+#[test]
+fn settings_the_bios_never_shows_are_marked() {
+    let (ui, _) = open(1360.0, Mock::new());
+    let rows = |ui: &AppWindow| ui.get_settings().iter().map(|s| (format!("{}{}{}", s.pre, s.hit, s.post).trim().to_string(), s.extra)).collect::<Vec<_>>();
+    with_app(|a| a.nav_go("form:setup/0x2714"));
+    settle();
+    assert!(rows(&ui).iter().all(|r| !r.1), "nothing is marked among the settings the BIOS shows");
+    assert!(!ui.get_form_sub().contains("never shows"));
+    with_app(|a| a.set_show_hidden(true));
+    settle();
+    let r = rows(&ui);
+    let bclk: Vec<_> = r.iter().filter(|r| r.0 == "BCLK Frequency").collect();
+    assert!(bclk.len() == 2 && bclk.iter().all(|r| !r.1), "the number behind the text field: {bclk:?}");
+    let dram = read_app(|a| a.form_ids()).into_iter().find(|f| read_app(|a| a.form_title_of(f)) == "DRAM Timing Control").unwrap();
+    with_app(move |a| a.nav_go(&format!("form:{dram}")));
+    settle();
+    let r = rows(&ui);
+    let n = r.iter().filter(|r| r.1).count();
+    assert!(n > 0 && n < r.len(), "{n} of {}", r.len());
+    assert!(ui.get_form_sub().contains("never shows"), "{}", ui.get_form_sub());
+    let tip = |ui: &AppWindow, n: &str| ui.get_settings().iter().find(|s| s.extra && format!("{}{}{}", s.pre, s.hit, s.post).trim() == n).unwrap().extra_tip.to_string();
+    assert!(tip(&ui, "DDR5 Nitro Mode").contains("in AMD Overclocking"), "{}", tip(&ui, "DDR5 Nitro Mode"));
+    // A whole page: coloured in the tree.
+    with_app(|a| a.nav_go("form:setup/0x2731"));
+    settle();
+    let nav: Vec<_> = ui.get_nav().iter().filter(|n| n.extra).map(|n| n.label.to_string()).collect();
+    assert!(nav.contains(&"ACPI Settings".to_string()) && !nav.contains(&"Trusted Computing".to_string()), "{nav:?}");
+    assert!(rows(&ui).iter().all(|r| r.1), "every setting of a page the BIOS never shows");
+}
+
 /// The empty slots of DIMM Fit Pro are out of the page, and with the hidden settings they are marked and read only.
 /// The firmware's nameless data is never listed.
 #[test]

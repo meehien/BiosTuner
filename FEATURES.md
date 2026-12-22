@@ -2,6 +2,11 @@
 
 What each version added, with the issue it came from.
 
+## 0.18.0 (#34)
+- Settings the BIOS never shows are violet and have the mark never shown by the BIOS (#34). They are listed with the hidden settings, on their page and in the search, and pages the BIOS never shows are violet in the tree. There are 915 of these settings on 1805. Only what the BIOS file proves is marked, i.e. a condition of the setting or of a page above it hides it for every value. The app does not mark a setting the BIOS shows elsewhere, for example the number behind a text field like BCLK. If another menu has a setting of the same name, the tooltip of the mark says where.
+- Settings hidden because of another setting or the hardware have no colour, since some of these conditions use values Windows can not read.
+- A page with two links takes the first link the BIOS can show. HDD Password had the first of its two links, which is never shown, so the page was always hidden in the app.
+
 ## 0.17.0 (#33)
 - The empty slots of DIMM Fit Pro are hidden (#33). The image has 20 of them, all called `N/A`, and a slot is empty as long as its key field is 0. The app reads this from the conditions in the catalogue, so it works for other BIOS versions too. With Include hidden settings the slots are listed with the mark not used and can not be changed. A slot the BIOS has filled is shown again, and it has the name of its memory setting if the number, place and size in the slot all fit that setting.
 - The settings the image calls `N/A` have a real name now, which are the emulation types of the USB storage devices (USB storage device 1 and so on), of which the BIOS shows one for each device it found. The lists without option names are numbered, e.g. the drives of the SMART page.

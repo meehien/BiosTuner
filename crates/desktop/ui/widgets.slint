@@ -96,7 +96,7 @@ export component Link inherits Label {
     TipOn { tip: root.tip; hover: ta.has-hover; at-x: ta.absolute-position.x + ta.mouse-x; at-y: ta.absolute-position.y + root.height + 4px; }
 }
 
-// .chip: a small rounded label. kind: "" | "ok" | "warn" | "bad" | "info" | "pend".
+// .chip: a small rounded label. kind: "" | "ok" | "warn" | "bad" | "info" | "pend" | "extra".
 export component Chip inherits Rectangle {
     in property <string> text;
     in property <string> kind;
@@ -106,11 +106,11 @@ export component Chip inherits Rectangle {
     width: t.preferred-width + 16px;
     border-radius: 9px;
     border-width: 1px;
-    border-color: kind == "ok" ? #2f6b45 : kind == "warn" ? #6b5b00 : kind == "bad" ? #7a2525 : kind == "info" ? #1b4f7a : kind == "pend" ? #6b5a3a : C.line2;
+    border-color: kind == "ok" ? #2f6b45 : kind == "warn" ? #6b5b00 : kind == "bad" ? #7a2525 : kind == "info" ? #1b4f7a : kind == "pend" ? #6b5a3a : kind == "extra" ? #5f4a80 : C.line2;
     t := Label {
         text: root.text;
         font-size: root.font-size;
-        color: kind == "ok" ? C.ok : kind == "warn" ? C.warn : kind == "bad" ? C.bad : kind == "info" ? C.accent2 : kind == "pend" ? C.pending : C.muted;
+        color: kind == "ok" ? C.ok : kind == "warn" ? C.warn : kind == "bad" ? C.bad : kind == "info" ? C.accent2 : kind == "pend" ? C.pending : kind == "extra" ? C.extra : C.muted;
     }
     ta := TouchArea { }
     TipOn { tip: root.tip; hover: ta.has-hover; at-x: ta.absolute-position.x + ta.mouse-x; at-y: ta.absolute-position.y + root.height + 4px; }
