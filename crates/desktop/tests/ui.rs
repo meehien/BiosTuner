@@ -256,8 +256,26 @@ fn settings_carried_over_after_an_update() {
     click(&ui, "OK");
     assert!(ui.get_seed_label().contains("(BIOS 1681)"), "{}", ui.get_seed_label());
     click(&ui, "Close this notice");
-    assert_eq!(ui.get_notice().title, "");
+    assert!(!ui.get_notice().title.contains("BIOS 1681"), "the notice is gone");
     assert_eq!(mock.info().notices_closed, vec![format!("carry:{}", biostuner_desktop::mock::OLD_SNAPSHOT)]);
+}
+
+/// The newest profile BiosTuner wrote is partly in the BIOS: the overview says so, its button lists the settings the
+/// BIOS holds otherwise, and the profiles page marks it with a Details button.
+#[test]
+fn a_profile_partly_in_the_bios() {
+    let (ui, _) = open(1360.0, Mock::new());
+    click(&ui, "Close this notice");
+    assert_eq!(ui.get_notice().title, "Profile oc200co: 10 of 12 changes in the BIOS");
+    click(&ui, "Show them");
+    assert_eq!(read_app(|a| a.dialog_kind()).as_deref(), Some("ProfileCheck"));
+    let d = ui.get_dialog();
+    assert_eq!(d.list.row_count(), 2);
+    assert_eq!(d.list.row_data(0).unwrap().b, "Enabled → now Disabled");
+    click(&ui, "OK");
+    with_app(|a| a.nav_go("profiles"));
+    settle();
+    assert!(shown(&ui, "Details"), "the profile row offers the list");
 }
 
 #[test]

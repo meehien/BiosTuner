@@ -94,10 +94,11 @@ export struct CoreData { k: int, value: string, ref: string, err: string, pendin
 export struct SubForm { key: string, title: string, count: string, pend: string }
 export struct Crumb { key: string, title: string }
 export struct Change { id: string, name: string, path: string, from: string, to: string }
-export struct ProfileRow { path: string, name: string, current: bool, sub: string, can-start: bool }
 export struct DiffRow { name: string, path: string, from: string, to: string, locked: bool }
 export struct SnapRow { name: string, when: string, ago: string, sub: string, open: bool, diff: [DiffRow] }
 export struct ChipData { t: string, kind: string, tip: string }
+// A profile; check: whether the changes BiosTuner wrote into it are in the BIOS (empty t: not one it wrote).
+export struct ProfileRow { path: string, name: string, current: bool, sub: string, can-start: bool, check: ChipData, can-check: bool }
 export struct ReleaseRow {
     version: string,
     date: string,

@@ -2,6 +2,10 @@
 
 What each version added, with the issue it came from.
 
+## 0.15.0 (#31)
+- BiosTuner checks whether a profile it wrote is in the BIOS (#31). When it writes a .CMO it keeps the settings the profile changes against the BIOS of that moment, with both values, in a file next to the copy in BiosTunerData\profiles. The profiles page compares them with the BIOS and marks the profile with all changes in the BIOS, not loaded yet or the number in the BIOS, and Details lists the settings the BIOS holds with another value. A copy on the drive is known by its SHA-256. The profiles page counted every setting of the whole profile that differed from the BIOS until now, which mixed the changes with the rest of the stores.
+- After the restart the overview has a notice with the result for the newest of these profiles, which stays until it is closed.
+
 ## 0.14.0 (#30)
 - The settings of the old BIOS version go over to the new one after an update (#30). The snapshot BiosTuner takes before it puts a BIOS update on the drive was read with the catalogue of the installed version until now, which is only right as long as nothing moved. It is read with the catalogue of its own version now. Every setting the BIOS showed and that was not at the default of that version goes to the same setting of the new version (same id and prompt, else the same field of the same store, else the same prompt on a page of the same title), on top of the BIOS as it is after the flash. A choice keeps its option by name and a number has to be in the new range. The result is the starting point, and a dialog lists what went over and why the rest did not.
 - After an update there is a notice on the overview with a button that takes that snapshot to the new version, and it stays until the user closes it. The CLI does the same for cmo write --from snapshot:NAME and for diff NAME.

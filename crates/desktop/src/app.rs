@@ -64,6 +64,8 @@ pub enum Dialog {
     FwPut(Checked),
     /// What a snapshot of another BIOS version carried over (the report is in the seed).
     Carried,
+    /// The changes of a profile BiosTuner wrote that the BIOS does not hold (the path of the profile).
+    ProfileCheck(String),
     Error { title: String, text: String },
 }
 
@@ -1574,6 +1576,26 @@ impl App {
                 },
             ));
         }
+        // After a restart: whether the newest profile BiosTuner wrote is in the BIOS (once it was loaded).
+        let newest = self.profiles.as_ref().and_then(|l| l.iter().filter(|p| p.check.is_some()).max_by_key(|p| p.check.as_ref().map(|c| c.written)));
+        if let Some(p) = newest
+            && let Some(c) = &p.check
+            && ((c.outcome == "loaded" && c.total > 0) || c.outcome == "partly")
+        {
+            let key = format!("profile:{}:{}:{}:{}", p.name, c.written, c.outcome, c.missing.len());
+            if !closed(&key) {
+                let ok = c.outcome == "loaded";
+                return Some((
+                    key,
+                    NoticeData {
+                        kind: sv(if ok { "ok" } else { "warn" }),
+                        title: sv(format!("Profile {}: {}", p.name, c.summary)),
+                        text: sv(if ok { String::new() } else { format!("The BIOS holds other values for {}.", plural(c.missing.len(), "setting", "settings")) }),
+                        action: sv(if ok { "" } else { "Show them" }),
+                    },
+                ));
+            }
+        }
         None
     }
 
@@ -1581,7 +1603,16 @@ impl App {
         let Some((key, _)) = self.notice() else { return };
         if let Some(name) = key.strip_prefix("carry:") {
             self.start_from(SeedCmd::Snapshot(name.into()));
+        } else if let Some(rest) = key.strip_prefix("profile:") {
+            let name = rest.split(':').next().unwrap_or_default();
+            if let Some(p) = self.profiles.as_ref().and_then(|l| l.iter().find(|p| p.name == name && p.check.is_some())) {
+                self.dialog = Some(Dialog::ProfileCheck(p.path.clone()));
+            }
         }
+    }
+
+    pub fn profile_check(&mut self, path: &str) {
+        self.dialog = Some(Dialog::ProfileCheck(path.into()));
     }
 
     pub fn notice_close(&mut self) {
@@ -2579,7 +2610,22 @@ impl App {
                 {
                     sub += &format!(" · saved on {b}");
                 }
-                ProfileRow { path: sv(&p.path), name: sv(&p.name), current, sub: sv(sub), can_start: p.readable && !current }
+                let (check, can_check) = match &p.check {
+                    Some(c) => (
+                        ChipData {
+                            t: sv(&c.summary),
+                            kind: sv(match c.outcome.as_str() {
+                                "loaded" => "ok",
+                                "partly" => "warn",
+                                _ => "",
+                            }),
+                            tip: sv(format!("The changes BiosTuner wrote into it on {}, compared with the BIOS now", fmt_time(c.written))),
+                        },
+                        !c.missing.is_empty() && c.outcome == "partly",
+                    ),
+                    None => (ChipData::default(), false),
+                };
+                ProfileRow { path: sv(&p.path), name: sv(&p.name), current, sub: sv(sub), can_start: p.readable && !current, check, can_check }
             })
             .collect();
         sync(&self.m.profiles, rows);
@@ -2791,6 +2837,24 @@ impl App {
                 x.list = model(c.carried.iter().map(|(a, b)| TwoCol { a: sv(a), b: sv(b) }).collect());
                 x.a = sv(if c.left.is_empty() { String::new() } else { format!("Not carried ({})", c.left.len()) });
                 x.lines = model(c.left.iter().map(|(p, v, why)| sv(format!("{p} ({v}): {why}"))).collect());
+            }
+            Dialog::ProfileCheck(path) => {
+                let Some((p, c)) = self.profiles.as_ref().and_then(|l| l.iter().find(|p| &p.path == path)).and_then(|p| Some((p, p.check.clone()?))) else {
+                    ui.set_has_dialog(false);
+                    return;
+                };
+                x.kind = sv("profcheck");
+                x.title = sv(format!("Profile {}: {}", p.name, c.summary));
+                x.text = sv(if c.missing.is_empty() {
+                    format!("BiosTuner wrote it on {} for BIOS {}.", fmt_time(c.written), c.bios)
+                } else {
+                    format!(
+                        "BiosTuner wrote it on {} for BIOS {}. The BIOS holds other values for these settings: the BIOS may have set them back, or another profile was loaded.",
+                        fmt_time(c.written),
+                        c.bios
+                    )
+                });
+                x.list = model(c.missing.iter().map(|(a, to, now)| TwoCol { a: sv(a), b: sv(format!("{to} → now {now}")) }).collect());
             }
             Dialog::Error { title, text } => {
                 x.kind = sv("error");
