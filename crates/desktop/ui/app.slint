@@ -361,6 +361,7 @@ export component AppWindow inherits Window {
     callback open-cmo();
     callback open-folder(string);
     callback profile-start(string);
+    callback profile-check(string);
 
     // ---- snapshots
     in property <string> snap-dir;
@@ -1265,6 +1266,8 @@ export component AppWindow inherits Window {
                                     s: p.sub;
                                     last: i == root.profiles.length - 1;
                                     if p.current: VerticalLayout { alignment: center; Chip { text: "values shown"; kind: "info"; } }
+                                    if p.check.t != "": VerticalLayout { alignment: center; Chip { text: p.check.t; kind: p.check.kind; tip: p.check.tip; } }
+                                    if p.can-check: VerticalLayout { alignment: center; Btn { text: "Details"; clicked => { root.profile-check(p.path); } } }
                                     VerticalLayout { alignment: center; Btn { text: "Start from it"; enabled: p.can-start; clicked => { root.profile-start(p.path); } } }
                                 }
                             }
@@ -1701,7 +1704,7 @@ export component AppWindow inherits Window {
                     if root.dialog.kind == "catimported" && root.dialog.flag: Btn { kind: "primary"; text: "Start BiosTuner again"; clicked => { root.dialog-action("restart-app"); } }
                     if root.dialog.kind == "delsnap": Btn { text: "Cancel"; clicked => { root.dialog-close(); } }
                     if root.dialog.kind == "delsnap": Btn { kind: "danger"; text: "Delete"; clicked => { root.dialog-action("delsnap"); } }
-                    if root.dialog.kind == "error" || root.dialog.kind == "carried": Btn { kind: "primary"; text: "OK"; clicked => { root.dialog-close(); } }
+                    if root.dialog.kind == "error" || root.dialog.kind == "carried" || root.dialog.kind == "profcheck": Btn { kind: "primary"; text: "OK"; clicked => { root.dialog-close(); } }
                 }
             }
         }

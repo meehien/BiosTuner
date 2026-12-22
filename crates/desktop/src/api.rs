@@ -108,6 +108,23 @@ pub struct ProfileFile {
     pub readable: bool,
     /// Shown settings of the profile's stores that differ from the BIOS now (0: the BIOS holds this profile).
     pub differs_from_bios: Option<usize>,
+    /// A profile BiosTuner wrote: whether the changes it makes are in the BIOS.
+    pub check: Option<ProfileCheck>,
+}
+
+/// The changes a profile BiosTuner wrote makes, compared with the BIOS now (profile_check.rs).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProfileCheck {
+    /// "loaded", "notloaded", "partly" or "otherbios"
+    pub outcome: String,
+    /// "all 12 changes in the BIOS", "not loaded yet", "10 of 12 changes in the BIOS"
+    pub summary: String,
+    /// When it was written (seconds since 1970) and for which BIOS.
+    pub written: u64,
+    pub bios: String,
+    pub total: usize,
+    /// The changes the BIOS does not hold: (setting, value of the profile, value of the BIOS).
+    pub missing: Vec<(String, String, String)>,
 }
 
 #[derive(Clone, Debug, Default)]

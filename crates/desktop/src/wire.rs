@@ -50,6 +50,7 @@ pub fn wire(ui: &AppWindow) {
     ui.on_profiles_reread(|| with_app(|a| a.reread_profiles()));
     ui.on_open_cmo(|| with_app(|a| a.open_cmo()));
     ui.on_open_folder(|n| with_app(move |a| a.open_folder(&n)));
+    ui.on_profile_check(|p| with_app(move |a| a.profile_check(&p)));
     ui.on_profile_start(|p| with_app(move |a| a.start_from(SeedCmd::Cmo(p.to_string()))));
     ui.on_snap_take(|| with_app(|a| a.take_snap()));
     ui.on_snap_compare(|n| with_app(move |a| a.compare_snap(&n)));

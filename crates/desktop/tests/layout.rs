@@ -200,6 +200,9 @@ fn walk(w: f32) -> Vec<String> {
     });
     check(&ui, "dialog carried over", &mut found);
     with_app(|a| a.dialog_close());
+    with_app(|a| a.profile_check("F:\\oc200co.CMO"));
+    check(&ui, "dialog profile check", &mut found);
+    with_app(|a| a.dialog_close());
     found
 }
 

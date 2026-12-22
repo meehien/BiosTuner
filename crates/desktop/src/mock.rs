@@ -101,12 +101,23 @@ impl Mock {
             board: Some("ROG-STRIX-X870-I-GAMING-WIFI".into()),
             readable: true,
             differs_from_bios: Some(differs),
+            check: None,
         };
+        let mut oc = p("oc200co", 23434, 1796457420, 0);
+        let m = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+        oc.check = Some(ProfileCheck {
+            outcome: "partly".into(),
+            summary: "10 of 12 changes in the BIOS".into(),
+            written: 1796457400,
+            bios: "1805".into(),
+            total: 12,
+            missing: vec![m("Memory Context Restore", "Enabled", "Disabled"), m("Max CPU Boost Clock Override(+)", "200", "0")],
+        });
         Mock {
             cat,
             values,
             seed: Mutex::new(seed_of("bios", "BIOS 1805", None, 0)),
-            profiles: Mutex::new(vec![p("oc200co", 23434, 1796457420, 0), p("default", 23356, 1794994320, 214)]),
+            profiles: Mutex::new(vec![oc, p("default", 23356, 1794994320, 214)]),
             on_drive: Mutex::new(vec![("ROG-STRIX-X870-I-GAMING-WIFI-ASUS-1805.CAP".into(), 33558528)]),
             drive: Mutex::new(Some("F:".into())),
             snap_dir: Mutex::new(None),
@@ -270,7 +281,7 @@ impl Api for Mock {
         let path = format!("{drive}\\{name}.CMO");
         let mut ps = self.profiles.lock().unwrap();
         if !ps.iter().any(|p| p.path == path) {
-            ps.insert(0, ProfileFile { name: name.into(), path: path.clone(), place: "drive".into(), size: 23434, modified: 1797700100, board: Some("ROG-STRIX-X870-I-GAMING-WIFI".into()), readable: true, differs_from_bios: None });
+            ps.insert(0, ProfileFile { name: name.into(), path: path.clone(), place: "drive".into(), size: 23434, modified: 1797700100, board: Some("ROG-STRIX-X870-I-GAMING-WIFI".into()), readable: true, differs_from_bios: None, check: Some(ProfileCheck { outcome: "notloaded".into(), summary: "not loaded yet".into(), written: 1797700100, bios: "1805".into(), total: edits.len(), missing: vec![] }) });
         }
         Ok(Written { path, differs_from_bios: edits.len() })
     }

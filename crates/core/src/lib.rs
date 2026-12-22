@@ -16,6 +16,7 @@ pub mod live;
 pub mod make_catalog;
 pub mod nvram;
 pub mod paths;
+pub mod profile_check;
 pub mod snapshot;
 pub mod state;
 pub mod sys;

@@ -12,7 +12,7 @@ use biostuner_core::live::{self, Live};
 use biostuner_core::nvram::Nvram;
 use biostuner_core::snapshot::{self, Manifest};
 use biostuner_core::state::State as Stores;
-use biostuner_core::{carry, catalog, make_catalog, paths, sys};
+use biostuner_core::{carry, catalog, make_catalog, paths, profile_check, sys};
 
 use crate::api::*;
 
@@ -331,6 +331,9 @@ impl Api for Real {
         }
         std::fs::write(profiles.join(format!("{name}.CMO")), &bytes).map_err(err)?;
         let now = self.bios_state()?;
+        // What the profile changes against the BIOS now, kept to check it after it was loaded.
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        profile_check::save(&profiles, &profile_check::record(&self.cat, name, &bytes, &now, &state, secs)).map_err(ferr)?;
         Ok(Written { path: target.display().to_string(), differs_from_bios: cmo::differences(&self.cat, &now, &state).len() })
     }
 
@@ -341,14 +344,33 @@ impl Api for Real {
         if let Ok(d) = self.drive_dir() {
             places.push((d, "drive"));
         }
-        places.push((self.sub("profiles")?, "saved"));
+        let saved = self.sub("profiles")?;
+        places.push((saved.clone(), "saved"));
         let now = self.bios_state().ok();
         for (dir, place) in places {
             for p in cmo::files_in(&dir) {
                 let meta = std::fs::metadata(&p).ok();
-                let parsed = std::fs::read(&p).ok().and_then(|b| cmo::parse(&b).ok());
+                let bytes = std::fs::read(&p).ok();
+                let parsed = bytes.as_ref().and_then(|b| cmo::parse(b).ok());
+                let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                // The record of a profile BiosTuner wrote, for this file or an identical copy of it.
+                let check = profile_check::load(&saved, &name)
+                    .filter(|r| bytes.as_ref().is_some_and(|b| firmware::sha256_hex(b) == r.sha256))
+                    .zip(now.as_ref())
+                    .map(|(r, now)| {
+                        let c = profile_check::check(&self.cat, &r, now);
+                        ProfileCheck {
+                            outcome: serde_json::to_value(c.outcome).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default(),
+                            summary: c.summary(&r.bios),
+                            written: r.written,
+                            bios: r.bios.clone(),
+                            total: c.total,
+                            missing: c.not_in_bios.into_iter().map(|n| (n.change.prompt, n.change.to, n.now)).collect(),
+                        }
+                    });
                 out.push(ProfileFile {
-                    name: p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+                    check,
+                    name,
                     path: p.display().to_string(),
                     place: place.into(),
                     size: meta.as_ref().map(|m| m.len()).unwrap_or(0),
