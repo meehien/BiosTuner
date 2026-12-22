@@ -180,6 +180,9 @@ pub fn edit(cat: &Catalog, seed: &State, edits: &[Edit]) -> Result<State> {
         if it.internal {
             bail!("{}: data of the firmware, not a setting", what());
         }
+        if it.permanent {
+            bail!("{}: locked, because the BIOS can change the CPU for good with it", what());
+        }
         let store = it.store.clone().unwrap_or_default();
         let off = it.offset.with_context(|| format!("{}: no offset", what()))?;
         if let Some(text) = &e.text {

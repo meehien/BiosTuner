@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
-use biostuner_core::classify;
+use biostuner_core::{advice, classify};
 use biostuner_core::catalog::{Available, Catalog, Item};
 use biostuner_core::cmo::Edit;
 use biostuner_core::cond::{Visibility, item_visibility, visibility};
@@ -788,7 +788,7 @@ impl App {
     /// A setting can be saved in a profile when its store is one of the profile's stores; an ASUS text field also
     /// needs its number partner (then both change together). An empty slot is not used by the BIOS.
     fn editable(&self, it: &Item) -> bool {
-        it.store.as_ref().is_some_and(|s| self.info.profile_stores.contains(s)) && !it.internal && !self.vis(&it.id).unused && it.kind != "password" && (it.kind != "string" || self.text_editable.contains(&it.id))
+        it.store.as_ref().is_some_and(|s| self.info.profile_stores.contains(s)) && !it.internal && !it.permanent && !self.vis(&it.id).unused && it.kind != "password" && (it.kind != "string" || self.text_editable.contains(&it.id))
     }
 
     /// The options an item shows now (options can have their own conditions).
@@ -1203,6 +1203,16 @@ impl App {
                 PV::T(t) => Edit { id: id.clone(), value: None, text: Some(t.clone()) },
             })
             .collect()
+    }
+
+    /// What to check before the changes are saved (advice.rs).
+    pub fn save_warnings(&self) -> Vec<String> {
+        let ids: Vec<&str> = self.pending.iter().map(|p| p.0.as_str()).collect();
+        let text = |id: &str| match self.pend(id) {
+            Some(PV::T(t)) => Some(t.clone()),
+            _ => self.values.texts.get(id).cloned(),
+        };
+        advice::warnings(self.cat(), &ids, &advice::Values { number: &|id| self.getv(id), text: &text })
     }
 
     fn do_save(&mut self) {
@@ -1887,7 +1897,7 @@ impl App {
             unused: vis.unused,
             extra: it.never_shown,
             extra_tip: sv(if it.never_shown { self.never_shown_tip(it) } else { String::new() }),
-            lock_tip: sv(if vis.unused { "An empty slot. The BIOS does not use it." } else if it.kind == "string" { "Text field without a numeric twin. Set in BIOS setup." } else { "Not stored in a .CMO. Set in BIOS setup." }),
+            lock_tip: sv(if it.permanent { "Locked: the BIOS can change the CPU for good with this setting." } else if vis.unused { "An empty slot. The BIOS does not use it." } else if it.kind == "string" { "Text field without a numeric twin. Set in BIOS setup." } else { "Not stored in a .CMO. Set in BIOS setup." }),
             changed: !is_default && pending.is_none() && !vis.unused,
             changed_tip: sv(format!("BIOS default: {}", label_of(it, it.default))),
             pending: pending.is_some(),
@@ -2789,6 +2799,13 @@ impl App {
                 if n > 8 {
                     x.more = sv(format!("and {} more", n - 8));
                 }
+                let mut w = self.save_warnings();
+                let rest = w.len().saturating_sub(5);
+                w.truncate(5);
+                if rest > 0 {
+                    w.push(format!("And {rest} more like these."));
+                }
+                x.lines = model(w.iter().map(sv).collect());
             }
             Dialog::Seed => {
                 x.kind = sv("seed");

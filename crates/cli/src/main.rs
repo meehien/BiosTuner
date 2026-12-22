@@ -8,7 +8,7 @@ use biostuner_core::catalog::{Catalog, Item, Route};
 use biostuner_core::cond::item_visibility;
 use biostuner_core::nvram::{FileNvram, Nvram};
 use biostuner_core::state::State;
-use biostuner_core::{carry, catalog, cmo, drives, firmware, live, paths, snapshot, sys};
+use biostuner_core::{advice, carry, catalog, cmo, drives, firmware, live, paths, snapshot, sys};
 
 const HELP: &str = "BiosTuner-cli: the BIOS settings of this PC from Windows (run as administrator)
 
@@ -321,6 +321,12 @@ fn run() -> Result<()> {
                 let bytes = cmo::render(&cat, &template, &s)?;
                 std::fs::write(&out, &bytes)?;
                 println!("{}: {} bytes, {} edits on {}; template: {source}", out.display(), bytes.len(), edits.len(), from.as_deref().unwrap_or("the BIOS now"));
+                let idx = cat.index();
+                let ids: Vec<&str> = edits.iter().map(|e| e.id.as_str()).collect();
+                let v = advice::Values { number: &|id| idx.get(id).and_then(|i| s.value(i)), text: &|id| idx.get(id).and_then(|i| s.text(i)) };
+                for w in advice::warnings(&cat, &ids, &v) {
+                    println!("  check: {w}");
+                }
                 for d in cmo::differences(&cat, &seed, &s) {
                     let it = cat.item(&d.id).unwrap();
                     println!("  {:<48} {} -> {}", it.prompt.trim(), d.from, d.to);

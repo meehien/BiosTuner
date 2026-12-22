@@ -47,6 +47,9 @@ impl Report {
 /// conditions (an item shown only when another one is set).
 pub fn check(cat: &Catalog, state: &State, changes: &[Change], c: &Change) -> Option<String> {
     let Some(item) = cat.item(&c.id) else { return Some("not in the catalogue".into()) };
+    if item.permanent {
+        return Some("locked, because the BIOS can change the CPU for good with it".into());
+    }
     if item.route == Route::Readonly {
         return Some("the firmware does not let Windows change this".into());
     }

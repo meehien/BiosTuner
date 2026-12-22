@@ -2,6 +2,10 @@
 
 What each version added, with the issue it came from.
 
+## 0.19.0 (#35)
+- The save dialog says what to check before a profile is loaded (#35), because the BIOS has no rules between two values. There is a line for a changed setting the BIOS hides because its main setting is off (e.g. PPT Limit without PBO Limits on Manual), and one if the same setting has another value in Ai Tweaker, AMD Overclocking or AMD CBS. A copy on Auto, at its default or switched off gives no line. The settings for which the BIOS runs code of its own when they are changed in the setup are named together, as a profile skips this code. `cmo write` of the CLI prints the same lines.
+- The settings of Firmware Anti-rollback are locked. According to the BIOS file they can set a fuse in the CPU, which can not be undone. They are listed with the hidden settings but can not be changed in the app or the CLI, and they do not go over to a new BIOS version.
+
 ## 0.18.0 (#34)
 - Settings the BIOS never shows are violet and have the mark never shown by the BIOS (#34). They are listed with the hidden settings, on their page and in the search, and pages the BIOS never shows are violet in the tree. There are 915 of these settings on 1805. Only what the BIOS file proves is marked, i.e. a condition of the setting or of a page above it hides it for every value. The app does not mark a setting the BIOS shows elsewhere, for example the number behind a text field like BCLK. If another menu has a setting of the same name, the tooltip of the mark says where.
 - Settings hidden because of another setting or the hardware have no colour, since some of these conditions use values Windows can not read.

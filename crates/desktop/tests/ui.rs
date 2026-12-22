@@ -310,6 +310,38 @@ fn settings_the_bios_never_shows_are_marked() {
     assert!(rows(&ui).iter().all(|r| r.1), "every setting of a page the BIOS never shows");
 }
 
+/// The save dialog says what to check: the same setting in another menu, and what a profile skips.
+#[test]
+fn save_dialog_warns() {
+    let (ui, _) = open(1360.0, Mock::new());
+    with_app(|a| a.setting_commit("aod/0x9F", "200000"));
+    with_app(|a| a.open_save());
+    settle();
+    assert_eq!(ui.get_dialog().lines.row_count(), 0, "{:?}", read_app(|a| a.save_warnings()));
+    with_app(|a| {
+        a.dialog_close();
+        a.set_pending("aod/0xAF", Some(PV::N(1)));
+        a.set_pending("cbs/0x7034", Some(PV::N(0)));
+        a.open_save();
+    });
+    settle();
+    let l: Vec<String> = ui.get_dialog().lines.iter().map(|l| l.to_string()).collect();
+    assert!(l.iter().any(|l| l.starts_with("Curve Optimizer: All Cores here, but Per Core in Ai Tweaker")), "{l:?}");
+    assert!(l.iter().any(|l| l.starts_with("IOMMU: changing this in the BIOS also runs code")), "{l:?}");
+}
+
+/// A setting the BIOS file calls permanent is listed, locked.
+#[test]
+fn anti_rollback_is_locked() {
+    let (ui, _) = open(1360.0, Mock::new());
+    with_app(|a| a.set_show_hidden(true));
+    with_app(|a| a.search("FAR Switch"));
+    settle();
+    let r: Vec<_> = ui.get_settings().iter().filter(|s| format!("{}{}{}", s.pre, s.hit, s.post).trim() == "FAR Switch").collect();
+    assert_eq!(r.len(), 1);
+    assert!(r[0].locked && r[0].disabled && r[0].lock_tip.contains("for good"));
+}
+
 /// The empty slots of DIMM Fit Pro are out of the page, and with the hidden settings they are marked and read only.
 /// The firmware's nameless data is never listed.
 #[test]

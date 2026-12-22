@@ -30,6 +30,11 @@ fn is_template(name: &str) -> bool {
     ["%d", "%s", "%x"].iter().any(|p| name.contains(p))
 }
 
+/// The help says that the CPU is changed for good.
+fn is_permanent(help: &str) -> bool {
+    help.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w == "fuse" || w == "permanently")
+}
+
 /// The array element a field is in ("OcmrAutoTuneitem[3]." of "OcmrAutoTuneitem[3].QuestionId") and its index.
 fn element(field: &str) -> Option<(&str, usize)> {
     let open = field.find('[')?;
@@ -115,6 +120,7 @@ pub fn classify(cat: &mut Catalog) {
         };
         let options = named_options(it);
         let it = &mut cat.items[k];
+        it.permanent = is_permanent(&it.help);
         if key.is_some() {
             it.unused_if_zero = key;
         }

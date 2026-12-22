@@ -99,6 +99,12 @@ pub struct Item {
     /// Data of the firmware, not a setting: never shown (classify.rs).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub internal: bool,
+    /// Changing it in the setup screen runs code of the BIOS (EFI_IFR_FLAG_CALLBACK).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub callback: bool,
+    /// The BIOS file says it changes something for good (a fuse in the CPU): shown, never changed (classify.rs).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub permanent: bool,
     /// The BIOS never shows this setting, whatever the settings hold, and shows it nowhere else (classify.rs).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub never_shown: bool,

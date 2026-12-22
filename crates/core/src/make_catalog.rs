@@ -313,6 +313,8 @@ pub fn assemble(bios: &str, board: &str, sets: Vec<Formset>, fields: &[Field]) -
                     unused_if_zero: None,
                     internal: false,
                     never_shown: false,
+                    callback: false,
+                    permanent: false,
                 });
             }
         }

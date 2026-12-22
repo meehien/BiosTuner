@@ -60,14 +60,23 @@ pub fn eval(e: &[Value], get: &dyn Fn(&str) -> Option<u64>) -> bool {
 /// Whether an expression is true whatever the settings hold: evaluated without any value, where a comparison of a
 /// setting is unknown and only the constants decide. None: it depends on a value.
 pub fn constant(e: &[Value]) -> Option<bool> {
+    decide(e, &|_| None)
+}
+
+/// Evaluates an expression where a value can be unknown (`get` gives None). None: the unknown ones decide.
+pub fn decide(e: &[Value], get: &dyn Fn(&str) -> Option<u64>) -> Option<bool> {
+    let val = |v: Option<&Value>| v.and_then(|v| v.as_str()).and_then(get);
     let mut st: Vec<Option<u64>> = Vec::new();
     for op in e {
         let a = op.as_array()?;
         let name = a.first()?.as_str()?;
         match name {
-            "eq" | "in" | "ref" => st.push(None),
+            "eq" => st.push(val(a.get(1)).map(|x| (Some(x) == a.get(2).and_then(|v| v.as_u64())) as u64)),
+            "in" => st.push(val(a.get(1)).map(|x| a.get(2).and_then(|v| v.as_array()).is_some_and(|l| l.iter().any(|v| v.as_u64() == Some(x))) as u64)),
+            "ref" => st.push(val(a.get(1))),
             // A setting compared with itself.
-            "eqid" => st.push((a.get(1) == a.get(2)).then_some(1)),
+            "eqid" if a.get(1) == a.get(2) => st.push(Some(1)),
+            "eqid" => st.push(val(a.get(1)).zip(val(a.get(2))).map(|(x, y)| (x == y) as u64)),
             "const" => st.push(a.get(1)?.as_u64()),
             "true" | "one" => st.push(Some(1)),
             "false" | "zero" => st.push(Some(0)),
@@ -174,5 +183,10 @@ mod tests {
         assert_eq!(c(json!([["eqid", "a", "b"]])), None);
         assert_eq!(c(json!([["ref", "a"], ["const", 2], ["<"]])), None);
         assert_eq!(c(json!([["eq", "a", 0], ["not"]])), None);
+        // With values: decided by the known ones where they are enough.
+        let d = |e: Value| decide(e.as_array().unwrap(), &|i| (i == "a").then_some(2));
+        assert_eq!(d(json!([["eq", "a", 2], ["eq", "b", 1], ["or"]])), Some(true));
+        assert_eq!(d(json!([["eq", "a", 2], ["eq", "b", 1], ["and"]])), None);
+        assert_eq!(d(json!([["in", "a", [1, 3]]])), Some(false));
     }
 }

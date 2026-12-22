@@ -180,6 +180,11 @@ fn walk(w: f32) -> Vec<String> {
         a.nav_go("overview");
     });
     check(&ui, "overview with a pinned page", &mut found);
+    // Changes with something to check before saving.
+    with_app(|a| {
+        a.set_pending("aod/0xAF", Some(biostuner_desktop::app::PV::N(1)));
+        a.set_pending("cbs/0x7034", Some(biostuner_desktop::app::PV::N(0)));
+    });
     for (name, open) in [
         ("save", (|a: &mut App| a.open_save()) as fn(&mut App)),
         ("load", |a: &mut App| a.load_dialog()),

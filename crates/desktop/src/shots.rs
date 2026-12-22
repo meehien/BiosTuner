@@ -8,7 +8,7 @@ use slint::ComponentHandle;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
 
-use biostuner_desktop::app::{App, install, with_app};
+use biostuner_desktop::app::{App, install, with_app, PV};
 use biostuner_desktop::mock::Mock;
 use biostuner_desktop::{AppWindow, wire};
 
@@ -127,6 +127,15 @@ fn main() {
         a.nav_go("form:setup/0x2715");
     });
     s.shot("17-advanced-with-hidden-pages");
+    // The save dialog with something to check.
+    with_app(|a| {
+        a.set_show_hidden(false);
+        a.nav_go("form:aod/0x104");
+        a.set_pending("aod/0xAF", Some(PV::N(1)));
+        a.set_pending("cbs/0x7034", Some(PV::N(0)));
+        a.open_save();
+    });
+    s.shot("18-save-dialog-with-warnings");
     with_app(|a| a.card_release());
     drop(ui);
 }
