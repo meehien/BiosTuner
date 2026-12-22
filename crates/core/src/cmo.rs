@@ -261,7 +261,7 @@ pub fn template_fits_catalogue(cat: &Catalog, cmo: &[u8]) -> bool {
 }
 
 /// A profile template from a .CMO saved by the BIOS: the same text with every settings block zeroed, compressed and
-/// checked by reading it back (tools/make-profile-template.py does the same in Python).
+/// checked by reading it back.
 pub fn make_template(cmo: &[u8]) -> Result<Vec<u8>> {
     let mut text = parse(cmo)?.text;
     let bl = blocks(&text);

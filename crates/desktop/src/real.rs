@@ -12,7 +12,7 @@ use biostuner_core::live::{self, Live};
 use biostuner_core::nvram::Nvram;
 use biostuner_core::snapshot::{self, Manifest};
 use biostuner_core::state::State as Stores;
-use biostuner_core::{paths, sys};
+use biostuner_core::{catalog, make_catalog, paths, sys};
 
 use crate::api::*;
 
@@ -105,6 +105,18 @@ impl Real {
         Ok(root)
     }
 
+    /// The BIOS versions BiosTuner has a catalogue of for this board (built in, imported or made from a capsule).
+    fn catalogue_versions(&self, board: &str) -> Vec<String> {
+        let mut v: Vec<String> = Catalog::available(self.sub("catalogues").ok().as_deref())
+            .into_iter()
+            .filter(|a| a.source == "built in" || catalog::same_board(&a.board, board))
+            .map(|a| a.bios)
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
     fn bios_state(&self) -> Result<Stores, String> {
         Ok(Stores::read(&self.cat, self.nv()?))
     }
@@ -127,13 +139,14 @@ impl Api for Real {
     fn info(&self) -> Info {
         let system = sys::system();
         let set = self.settings.lock().unwrap().clone();
+        let catalogues = self.catalogue_versions(&system.board);
         Info {
             bios_matches: system.bios == self.cat.bios,
             catalogue_bios: self.cat.bios.clone(),
             system,
             data_dir: self.data().map(|d| d.display().to_string()).unwrap_or_else(|e| e),
             nvram_error: self.nv.as_ref().err().cloned(),
-            catalogues: Catalog::versions().into_iter().map(String::from).collect(),
+            catalogues,
             catalogue_source: self.cat_source.clone(),
             catalogue_template: self.cat.profile_template.is_some(),
             changes_hidden: set.changes_hidden,
@@ -376,10 +389,17 @@ impl Api for Real {
         firmware::releases(&sys::system().board).map_err(ferr)
     }
 
-    /// Downloads a version from ASUS and checks it (SHA-256, capsule, board).
+    /// Downloads a version from ASUS and checks it (SHA-256, capsule, board); a capsule that passed gives the
+    /// settings catalogue of its version when BiosTuner has none.
     fn fw_download(&self, release: &Release, progress: &dyn Fn(u64, u64)) -> Result<Checked, String> {
         let dir = self.sub("firmware")?;
-        firmware::download(release, &sys::system().board, &dir, progress).map_err(ferr)
+        let board = sys::system().board;
+        let mut c = firmware::download(release, &board, &dir, progress).map_err(ferr)?;
+        if c.ok() {
+            let cap = std::fs::read(&c.path).map_err(err)?;
+            (c.catalogue, c.catalogue_ok) = make_catalog::for_version(&cap, &c.version, &board, &self.sub("catalogues")?);
+        }
+        Ok(c)
     }
 
     /// Copies a checked .CAP to the chosen drive for EZ Flash; a snapshot of the settings is taken first (a BIOS

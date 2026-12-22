@@ -88,6 +88,11 @@ pub struct Checked {
     pub board_matches: bool,
     pub project: String,
     pub notes: Vec<String>,
+    /// The settings catalogue of this version: built in, there already, made from the capsule, or why not.
+    #[serde(default)]
+    pub catalogue: String,
+    #[serde(default)]
+    pub catalogue_ok: bool,
 }
 
 impl Checked {
@@ -183,6 +188,8 @@ pub fn check_capsule(cap: &[u8], board: &str) -> Checked {
         board_matches,
         project,
         notes,
+        catalogue: String::new(),
+        catalogue_ok: false,
     }
 }
 

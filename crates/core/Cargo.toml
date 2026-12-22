@@ -12,6 +12,8 @@ base64 = "0.22"
 ureq = "3"
 sha2 = "0.10"
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
+lzma-rs = "0.3"
+regex = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
