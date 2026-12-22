@@ -9,9 +9,10 @@ use std::sync::Arc;
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
+use biostuner_core::classify;
 use biostuner_core::catalog::{Available, Catalog, Item};
 use biostuner_core::cmo::Edit;
-use biostuner_core::cond::{Visibility, visibility};
+use biostuner_core::cond::{Visibility, item_visibility, visibility};
 use biostuner_core::drives::Drive;
 use biostuner_core::firmware::{Checked, Release};
 use biostuner_core::live::Live;
@@ -678,7 +679,7 @@ impl App {
             Some((_, PV::N(v))) => Some(*v),
             _ => self.values.numbers.get(id).copied(),
         };
-        let vis = cat.items.iter().map(|i| visibility(&i.cond, &get)).collect();
+        let vis = cat.items.iter().map(|i| item_visibility(i, &get)).collect();
         let form_hidden = cat.forms.iter().map(|f| (f.id.clone(), visibility(&f.cond, &get).hidden)).collect();
         self.d = Derived { vis, form_hidden };
     }
@@ -714,8 +715,14 @@ impl App {
         self.subtree(fid).iter().flat_map(|f| self.idx.items_of.get(f).cloned().unwrap_or_default()).collect()
     }
 
+    /// Whether a setting is in the lists: shown by the BIOS, or hidden ones included. The firmware's own data never is.
+    fn listed(&self, k: usize) -> bool {
+        let v = self.d.vis[k];
+        !v.internal && (self.show_hidden || !v.hidden)
+    }
+
     fn shown_items(&self, fid: &str) -> Vec<usize> {
-        self.idx.items_of.get(fid).into_iter().flatten().copied().filter(|&k| self.show_hidden || !self.d.vis[k].hidden).collect()
+        self.idx.items_of.get(fid).into_iter().flatten().copied().filter(|&k| self.listed(k)).collect()
     }
 
     fn count_shown(&self, fid: &str) -> usize {
@@ -755,9 +762,9 @@ impl App {
     }
 
     /// A setting can be saved in a profile when its store is one of the profile's stores; an ASUS text field also
-    /// needs its number partner (then both change together).
+    /// needs its number partner (then both change together). An empty slot is not used by the BIOS.
     fn editable(&self, it: &Item) -> bool {
-        it.store.as_ref().is_some_and(|s| self.info.profile_stores.contains(s)) && it.kind != "password" && (it.kind != "string" || self.text_editable.contains(&it.id))
+        it.store.as_ref().is_some_and(|s| self.info.profile_stores.contains(s)) && !it.internal && !self.vis(&it.id).unused && it.kind != "password" && (it.kind != "string" || self.text_editable.contains(&it.id))
     }
 
     /// The options an item shows now (options can have their own conditions).
@@ -1836,7 +1843,7 @@ impl App {
         let unit = unit_of(it);
         let is_default = it.default.is_none() || shown == it.default;
         let disabled = readonly || vis.greyed || (value.is_none() && it.kind != "string");
-        let prompt = prompt_of(it);
+        let prompt = if it.unused_if_zero.is_some() { classify::shown_name(self.cat(), it, &|id| self.getv(id)) } else { prompt_of(it) };
         let (pre, hit, post) = match_parts(&prompt, query).unwrap_or((prompt.clone(), String::new(), String::new()));
         let help = if !norm(&it.help).is_empty() && norm(&it.help) != norm(&it.prompt) { it.help.clone() } else { String::new() };
         let text_value = || match &pending {
@@ -1852,8 +1859,9 @@ impl App {
             help: sv(help),
             help_open: self.help_open.contains(&it.id),
             locked: readonly,
-            lock_tip: sv(if it.kind == "string" { "Text field without a numeric twin. Set in BIOS setup." } else { "Not stored in a .CMO. Set in BIOS setup." }),
-            changed: !is_default && pending.is_none(),
+            unused: vis.unused,
+            lock_tip: sv(if vis.unused { "An empty slot. The BIOS does not use it." } else if it.kind == "string" { "Text field without a numeric twin. Set in BIOS setup." } else { "Not stored in a .CMO. Set in BIOS setup." }),
+            changed: !is_default && pending.is_none() && !vis.unused,
             changed_tip: sv(format!("BIOS default: {}", label_of(it, it.default))),
             pending: pending.is_some(),
             greyed: vis.greyed,
@@ -1936,7 +1944,7 @@ impl App {
             .items
             .iter()
             .enumerate()
-            .filter(|(k, i)| (self.show_hidden || !self.d.vis[*k].hidden) && (i.prompt.to_lowercase().contains(&q) || i.help.to_lowercase().contains(&q)))
+            .filter(|(k, i)| self.listed(*k) && (i.prompt.to_lowercase().contains(&q) || i.help.to_lowercase().contains(&q)))
             .map(|(_, i)| i)
             .collect();
         // Matches in the name first (by where they start), then those only in the help.

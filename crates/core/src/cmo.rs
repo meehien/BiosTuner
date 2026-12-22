@@ -177,6 +177,9 @@ pub fn edit(cat: &Catalog, seed: &State, edits: &[Edit]) -> Result<State> {
         if !in_profile(cat, it) {
             bail!("{}: not part of a profile; the BIOS screen keeps it elsewhere", what());
         }
+        if it.internal {
+            bail!("{}: data of the firmware, not a setting", what());
+        }
         let store = it.store.clone().unwrap_or_default();
         let off = it.offset.with_context(|| format!("{}: no offset", what()))?;
         if let Some(text) = &e.text {
@@ -207,8 +210,12 @@ pub fn edit(cat: &Catalog, seed: &State, edits: &[Edit]) -> Result<State> {
     for e in edits {
         let it = cat.item(&e.id).expect("checked above");
         let get = |id: &str| idx.get(id).and_then(|i| s.value(i));
-        if item_visibility(it, &get).greyed {
+        let v = item_visibility(it, &get);
+        if v.greyed {
             bail!("{} ({}): the BIOS greys this out with the other values", it.prompt.trim(), it.id);
+        }
+        if v.unused {
+            bail!("{} ({}): an empty slot, not used by the BIOS", it.prompt.trim(), it.id);
         }
     }
     Ok(s)

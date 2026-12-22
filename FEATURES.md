@@ -2,6 +2,11 @@
 
 What each version added, with the issue it came from.
 
+## 0.17.0 (#33)
+- The empty slots of DIMM Fit Pro are hidden (#33). The image has 20 of them, all called `N/A`, and a slot is empty as long as its key field is 0. The app reads this from the conditions in the catalogue, so it works for other BIOS versions too. With Include hidden settings the slots are listed with the mark not used and can not be changed. A slot the BIOS has filled is shown again, and it has the name of its memory setting if the number, place and size in the slot all fit that setting.
+- The settings the image calls `N/A` have a real name now, which are the emulation types of the USB storage devices (USB storage device 1 and so on), of which the BIOS shows one for each device it found. The lists without option names are numbered, e.g. the drives of the SMART page.
+- Data of the firmware is never listed, not even with the hidden settings. This is every entry without a name (326 on 1805, e.g. detected hardware and menu flags), three flags of AMD CBS and three patterns the BIOS makes its boot entries from. None of those in a profile looks useful to change, going by their field names.
+
 ## 0.16.0 (#32)
 - The defaults are those the BIOS loads itself (#32). They are in StdDefaults, an AMI NVAR store in a raw file of the image, which has the default bytes of Setup, Ai Tweaker, AMD CBS, the fan and LED stores and a few more. A catalogue made from a capsule takes the default of a setting from there when its store is in it and the value is one the setting takes, so 53 defaults of 1805 and 1817 changed (23 in Setup, 19 in Ai Tweaker). AMD Overclocking, AMD PBS and the text fields keep the default of their form, as StdDefaults does not have them.
 - The carry-over of #30 leaves out a setting whose value the new BIOS holds already. The firmware sets 61 settings of AMD CBS itself at boot (IOMMU Enabled and so on, which StdDefaults has as Auto), so after a flash these drop out when the new BIOS sets them the same way. A tuned profile of 1805 carried onto the same values gives nothing, and onto a BIOS holding only zeros it gives 181 settings instead of 223.

@@ -110,6 +110,15 @@ fn main() {
         a.card_drag(560.0, 240.0);
     });
     s.shot("13-moving-a-card");
+    // DIMM Fit Pro: its settings alone, then with the hidden ones (the empty slots, marked as not used).
+    with_app(|a| {
+        a.card_release();
+        a.discard_all();
+        a.nav_go("form:setup/0x30CB");
+    });
+    s.shot("14-dimm-fit-pro");
+    with_app(|a| a.set_show_hidden(true));
+    s.shot("15-dimm-fit-pro-with-hidden-settings");
     with_app(|a| a.card_release());
     drop(ui);
 }

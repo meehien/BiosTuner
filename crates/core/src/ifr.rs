@@ -476,6 +476,8 @@ pub fn formset(key: &str, ops: &[Op], strings: &HashMap<u16, String>) -> Formset
                     field: None,
                     route: Route::Readonly,
                     wmi: None,
+                    unused_if_zero: None,
+                    internal: false,
                 };
                 if c == 0x06 {
                     it.default = Some(if ok && d[11] & 0x01 != 0 { 1 } else { 0 });
