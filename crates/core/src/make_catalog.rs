@@ -192,6 +192,7 @@ pub fn from_capsule(cap: &[u8], bios: &str, board: &str) -> Result<Made> {
     let mut catalog = assemble(bios, board, sets, &fields)?;
     let defaults = crate::nvar::std_defaults(&leaves).context("no StdDefaults in the image")?;
     let changed = std_defaults(&mut catalog, &defaults);
+    crate::classify::classify(&mut catalog);
     Ok(Made { catalog, fields, std_defaults: changed })
 }
 
@@ -309,6 +310,8 @@ pub fn assemble(bios: &str, board: &str, sets: Vec<Formset>, fields: &[Field]) -
                     field: Some(path),
                     route: Route::Direct,
                     wmi: None,
+                    unused_if_zero: None,
+                    internal: false,
                 });
             }
         }

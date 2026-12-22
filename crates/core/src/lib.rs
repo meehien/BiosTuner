@@ -5,6 +5,7 @@
 pub mod apply;
 pub mod carry;
 pub mod catalog;
+pub mod classify;
 pub mod cmo;
 pub mod cond;
 pub mod drives;

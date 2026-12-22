@@ -151,6 +151,9 @@ fn run() -> Result<()> {
             let get = |id: &str| idx.get(id).and_then(|i| st.value(i));
             let text = rest.join(" ").to_lowercase();
             for it in &cat.items {
+                if it.internal {
+                    continue;
+                }
                 if !all && (it.route == Route::Readonly || item_visibility(it, &get).hidden) {
                     continue;
                 }

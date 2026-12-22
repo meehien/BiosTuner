@@ -54,7 +54,7 @@ export component SettingRow inherits Rectangle {
     property <length> ctl-w: narrow ? 210px : 260px;
     property <length> gap: narrow ? 12px : 16px;
     property <string> name: s.pre + s.hit + s.post;
-    property <color> name-color: s.greyed ? C.muted : s.locked ? C.text : C.strong;
+    property <color> name-color: s.greyed || s.unused ? C.muted : s.locked ? C.text : C.strong;
     background: hover.has-hover ? #282829 : C.panel;
     height: lay.preferred-height;
     accessible-role: groupbox;
@@ -129,6 +129,11 @@ export component SettingRow inherits Rectangle {
                         lta := TouchArea { }
                         TipOn { tip: s.lock-tip; hover: lta.has-hover; at-x: lta.absolute-position.x; at-y: lta.absolute-position.y + 16px; }
                     }
+                }
+                if s.unused: VerticalLayout {
+                    alignment: start;
+                    padding-top: 1px;
+                    Chip { text: "not used"; tip: s.lock-tip; }
                 }
                 if s.changed: VerticalLayout {
                     alignment: start;

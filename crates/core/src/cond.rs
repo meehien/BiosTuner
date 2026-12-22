@@ -63,6 +63,10 @@ pub struct Visibility {
     pub hidden: bool,
     /// Shown, not changeable in the setup screen.
     pub greyed: bool,
+    /// An empty slot (hidden too).
+    pub unused: bool,
+    /// Data of the firmware (hidden too).
+    pub internal: bool,
 }
 
 pub fn visibility(conds: &[Cond], get: &dyn Fn(&str) -> Option<u64>) -> Visibility {
@@ -79,7 +83,11 @@ pub fn visibility(conds: &[Cond], get: &dyn Fn(&str) -> Option<u64>) -> Visibili
 }
 
 pub fn item_visibility(item: &Item, get: &dyn Fn(&str) -> Option<u64>) -> Visibility {
-    visibility(&item.cond, get)
+    let mut v = visibility(&item.cond, get);
+    v.unused = item.unused_if_zero.as_deref().is_some_and(|k| get(k).unwrap_or(0) == 0);
+    v.internal = item.internal;
+    v.hidden |= v.unused || v.internal;
+    v
 }
 
 #[cfg(test)]

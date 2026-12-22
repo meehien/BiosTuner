@@ -278,6 +278,26 @@ fn a_profile_partly_in_the_bios() {
     assert!(shown(&ui, "Details"), "the profile row offers the list");
 }
 
+/// The empty slots of DIMM Fit Pro are out of the page, and with the hidden settings they are marked and read only.
+/// The firmware's nameless data is never listed.
+#[test]
+fn empty_slots_are_hidden_and_marked() {
+    let (ui, _) = open(1360.0, Mock::new());
+    with_app(|a| a.nav_go("form:setup/0x30CB"));
+    settle();
+    let names = |ui: &AppWindow| ui.get_settings().iter().map(|s| (format!("{}{}{}", s.pre, s.hit, s.post), s.unused, s.disabled)).collect::<Vec<_>>();
+    let n = names(&ui);
+    assert!(n.iter().any(|x| x.0 == "DIMM Fit Pro Loops"), "{n:?}");
+    assert!(n.iter().all(|x| !x.1 && !x.0.contains("slot") && !x.0.contains("N/A")), "{n:?}");
+    with_app(|a| a.set_show_hidden(true));
+    settle();
+    let n = names(&ui);
+    let slots: Vec<_> = n.iter().filter(|x| x.0.contains(" slot ")).collect();
+    assert_eq!(slots.len(), 20);
+    assert!(slots.iter().all(|x| x.1 && x.2), "marked as not used, and not changeable");
+    assert!(n.iter().all(|x| !x.0.trim().is_empty()), "no row without a name");
+}
+
 #[test]
 fn no_drive_set() {
     let (ui, _) = open(1360.0, Mock::new().without_drive());

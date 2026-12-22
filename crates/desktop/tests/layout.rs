@@ -138,7 +138,8 @@ fn walk(w: f32) -> Vec<String> {
         check(&ui, &format!("page {f}"), &mut found);
     }
     with_app(|a| a.set_show_hidden(true));
-    for f in forms.iter().take(40) {
+    // The page with the empty slots too.
+    for f in forms.iter().take(40).chain(forms.iter().filter(|f| *f == "setup/0x30CB")) {
         let k = format!("form:{f}");
         with_app(move |a| a.nav_go(&k));
         check(&ui, &format!("page {f} with hidden"), &mut found);

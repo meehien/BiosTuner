@@ -442,6 +442,7 @@ impl Api for Real {
             .cat
             .items
             .iter()
+            .filter(|i| !i.internal)
             .filter_map(|i| {
                 let (a, b) = (then.value(i), now.value(i));
                 (a != b).then(|| (i.id.clone(), a, b))

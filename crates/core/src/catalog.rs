@@ -90,6 +90,12 @@ pub struct Item {
     /// The option name for ASUS WMI (route wmi).
     #[serde(default)]
     pub wmi: Option<String>,
+    /// A slot the firmware fills: not used while this item (its key) is 0 (classify.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unused_if_zero: Option<String>,
+    /// Data of the firmware, not a setting: never shown (classify.rs).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub internal: bool,
 }
 
 impl Item {
@@ -173,10 +179,11 @@ pub const BUILTIN: &[(&str, &str)] = &[
 
 impl Catalog {
     pub fn parse(json: &str) -> Result<Catalog> {
-        let c: Catalog = serde_json::from_str(json).context("settings catalogue")?;
+        let mut c: Catalog = serde_json::from_str(json).context("settings catalogue")?;
         if c.items.is_empty() {
             bail!("settings catalogue without items");
         }
+        crate::classify::classify(&mut c);
         Ok(c)
     }
 
