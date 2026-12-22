@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model};
 
 use biostuner_desktop::app::{App, PV, View, install, read_app, with_app};
 use biostuner_desktop::mock::Mock;
@@ -111,11 +111,9 @@ fn two_columns_and_a_pinned_page() {
     with_app(|a| a.nav_go("overview"));
     settle();
     // The cards as the window has them (the pinned one is below the visible part of the page).
-    use slint::Model;
     let cards: Vec<_> = ui.get_cards().iter().collect();
     let pinned = cards.iter().find(|c| c.title == "AI TWEAKER").expect("the pinned page's card");
     assert!(cards.iter().all(|c| (c.h - pinned.h).abs() < 0.5), "one row height");
-    use slint::Model as _;
     assert!(pinned.list.row_count() > 0, "the page's settings are listed");
 }
 
@@ -234,12 +232,32 @@ fn bios_update_flow() {
     with_app(|a| a.fw_download("1817"));
     settle();
     assert!(shown(&ui, "BIOS 1817 passed every check"));
+    let checks: Vec<String> = ui.get_fw().checks.iter().map(|c| c.t.to_string()).collect();
+    assert_eq!(checks.last().map(String::as_str), Some("Settings catalogue: built in"), "the catalogue line of the checks");
     with_app(|a| a.fw_confirm());
     settle();
     assert!(shown(&ui, "Put BIOS 1817 on F:?"));
     with_app(|a| a.dialog_action("fwput"));
     settle();
     assert!(shown(&ui, "Remove ROG-STRIX-X870-I-GAMING-WIFI-ASUS-1817.CAP"), "the new file on the drive");
+}
+
+/// After an update the overview offers the snapshot of the old version; carrying it over makes it the starting point
+/// and lists what did not go over; closing the notice is remembered.
+#[test]
+fn settings_carried_over_after_an_update() {
+    use biostuner_desktop::api::Api;
+    let (ui, mock) = open(1360.0, Mock::new());
+    assert!(ui.get_notice().title.contains("your settings of BIOS 1681"), "{}", ui.get_notice().title);
+    click(&ui, "Carry over");
+    assert_eq!(read_app(|a| a.dialog_kind()).as_deref(), Some("Carried"));
+    assert_eq!(ui.get_dialog().title, "Settings of BIOS 1681 carried over to 1805");
+    assert_eq!((ui.get_dialog().list.row_count(), ui.get_dialog().lines.row_count()), (5, 1));
+    click(&ui, "OK");
+    assert!(ui.get_seed_label().contains("(BIOS 1681)"), "{}", ui.get_seed_label());
+    click(&ui, "Close this notice");
+    assert_eq!(ui.get_notice().title, "");
+    assert_eq!(mock.info().notices_closed, vec![format!("carry:{}", biostuner_desktop::mock::OLD_SNAPSHOT)]);
 }
 
 #[test]

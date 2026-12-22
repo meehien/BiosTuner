@@ -193,6 +193,13 @@ fn walk(w: f32) -> Vec<String> {
         check(&ui, &format!("dialog {name}"), &mut found);
         with_app(|a| a.dialog_close());
     }
+    // A snapshot of the BIOS before the update, carried over.
+    with_app(|a| {
+        a.discard_all();
+        a.start_from(biostuner_desktop::app::SeedCmd::Snapshot(biostuner_desktop::mock::OLD_SNAPSHOT.into()));
+    });
+    check(&ui, "dialog carried over", &mut found);
+    with_app(|a| a.dialog_close());
     found
 }
 

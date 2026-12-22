@@ -8,7 +8,7 @@ use biostuner_core::catalog::{Catalog, Item, Route};
 use biostuner_core::cond::item_visibility;
 use biostuner_core::nvram::{FileNvram, Nvram};
 use biostuner_core::state::State;
-use biostuner_core::{catalog, cmo, drives, firmware, live, paths, snapshot, sys};
+use biostuner_core::{carry, catalog, cmo, drives, firmware, live, paths, snapshot, sys};
 
 const HELP: &str = "BiosTuner-cli: the BIOS settings of this PC from Windows (run as administrator)
 
@@ -36,7 +36,8 @@ const HELP: &str = "BiosTuner-cli: the BIOS settings of this PC from Windows (ru
   BiosTuner-cli cmo show FILE                what an ASUS .CMO profile changes against the BIOS now
   BiosTuner-cli cmo write OUT.CMO [--from FILE.CMO | --from snapshot:NAME] [ID=VALUE | ID=TEXT]...
                                              write a .CMO: the BIOS now (or the given start) with the changes;
-                                             load it in the BIOS: Tool > ASUS User Profile > Load from USB
+                                             load it in the BIOS: Tool > ASUS User Profile > Load from USB; a
+                                             snapshot of another BIOS version is carried over to this one
   BiosTuner-cli firmware list                ASUS's BIOS versions for this board
   BiosTuner-cli firmware check VERSION       download a version and check it (SHA-256, capsule, board)
   BiosTuner-cli firmware put VERSION DRIVE   download, check and copy a version's .CAP to DRIVE (e.g. F:) for EZ Flash
@@ -224,6 +225,16 @@ fn run() -> Result<()> {
             let nv = nvram(&nv_dir)?;
             let now = State::read(&cat, nv.as_ref());
             let dir = paths::snapshots_dir()?;
+            if let Some((old, c)) = carry::from_snapshot(&cat, &dir, name, &now, &system0.board, cat_dir.as_deref())? {
+                println!("snapshot {name} of BIOS {}: the settings it carries over to {}", old.bios, cat.bios);
+                for x in &c.carried {
+                    println!("{:<26} {:<48} {} (now {})", x.id, x.prompt, x.value, cat.item(&x.id).and_then(|i| now.value(i)).map(|v| cmo::label(cat.item(&x.id).unwrap(), v)).unwrap_or_else(|| "-".into()));
+                }
+                for l in &c.left {
+                    println!("not carried: {} ({}): {}", l.prompt, l.value, l.why);
+                }
+                return Ok(());
+            }
             let then = snapshot::load(&cat, &dir, name)?;
             for it in &cat.items {
                 let (a, b) = (now.value(it), then.value(it));
@@ -280,7 +291,20 @@ fn run() -> Result<()> {
                 let now = State::read(&cat, nv.as_ref());
                 let (seed, own) = match from.as_deref() {
                     None => (now.clone(), None),
-                    Some(f) if f.starts_with("snapshot:") => (snapshot::load(&cat, &paths::snapshots_dir()?, &f["snapshot:".len()..])?, None),
+                    Some(f) if f.starts_with("snapshot:") => {
+                        // A snapshot of another BIOS version: its settings carried over to this one.
+                        let (dir, name) = (paths::snapshots_dir()?, &f["snapshot:".len()..]);
+                        match carry::from_snapshot(&cat, &dir, name, &now, &system0.board, cat_dir.as_deref())? {
+                            Some((old, c)) => {
+                                println!("snapshot {name} of BIOS {}: {} settings carried over to {}", old.bios, c.carried.len(), cat.bios);
+                                for l in &c.left {
+                                    println!("  not carried: {} ({}): {}", l.prompt, l.value, l.why);
+                                }
+                                (c.state, None)
+                            }
+                            None => (snapshot::load(&cat, &dir, name)?, None),
+                        }
+                    }
                     Some(f) => {
                         let c = cmo::parse(&std::fs::read(f)?)?;
                         let mut s = now.clone();

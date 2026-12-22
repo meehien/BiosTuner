@@ -31,6 +31,8 @@ pub fn wire(ui: &AppWindow) {
     ui.on_card_more(|id| with_app(move |a| a.card_more(&id)));
     ui.on_add_card(|| with_app(|a| a.add_card()));
     ui.on_guide_hide(|| with_app(|a| a.guide_hide()));
+    ui.on_notice_act(|| with_app(|a| a.notice_act()));
+    ui.on_notice_close(|| with_app(|a| a.notice_close()));
     ui.on_pin(|| with_app(|a| a.toggle_pin()));
     ui.on_set_filter(|v| with_app(move |a| a.set_filter(v)));
     ui.on_crumb(|k| with_app(move |a| a.nav_go(&k)));

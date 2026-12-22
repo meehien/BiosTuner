@@ -10,10 +10,10 @@ import { Card } from "card.slint";
 import { SettingRow, CoreGrid, CopyBtn } from "setting.slint";
 import {
     CardData, Slot, NavRow, SettingData, CoreData, SubForm, Crumb, Change, ProfileRow, SnapRow, DiffRow, FwData,
-    ReleaseRow, FileRow, CheckRow, TwoCol, DialogData, ChipData
+    ReleaseRow, FileRow, CheckRow, TwoCol, DialogData, ChipData, NoticeData
 } from "types.slint";
 
-export { CardData, Slot, NavRow, SettingData, CoreData, SubForm, Crumb, Change, ProfileRow, SnapRow, DiffRow, FwData, ReleaseRow, FileRow, CheckRow, TwoCol, DialogData, ChipData, Tip, Dbg }
+export { CardData, Slot, NavRow, SettingData, CoreData, SubForm, Crumb, Change, ProfileRow, SnapRow, DiffRow, FwData, ReleaseRow, FileRow, CheckRow, TwoCol, DialogData, ChipData, NoticeData, Tip, Dbg }
 export { KV, Seg as FootSeg, Bar } from "types.slint";
 
 // The head of a page: title and subtitle on the left, the page's buttons on the right, level with the bottom of the
@@ -111,6 +111,44 @@ component Banner inherits Rectangle {
             spacing: 2px;
             if title != "": Label { text: root.title; font-size: 12px; font-weight: 600; color: C.strong; wrap: word-wrap; }
             if text != "": Label { text: root.text; font-size: 12px; color: title != "" ? C.muted : C.text; wrap: word-wrap; }
+        }
+    }
+}
+
+// A notice of the overview: a banner with a button and a close button at its right end, centred on it.
+component Notice inherits Rectangle {
+    in property <NoticeData> data;
+    callback act();
+    callback close();
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: data.kind == "warn" ? #6b5b00 : data.kind == "ok" ? #2f6b45 : #1b4f7a;
+    background: data.kind == "info" ? #1d2731 : transparent;
+    height: nl.preferred-height;
+    accessible-role: groupbox;
+    accessible-label: data.title;
+    nl := HorizontalLayout {
+        padding: 10px;
+        padding-left: 14px;
+        padding-right: 8px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: start;
+            Icon { d: data.kind == "warn" ? Icons.warn : Icons.check; color: data.kind == "warn" ? C.warn : data.kind == "ok" ? C.ok : C.accent2; }
+        }
+        VerticalLayout {
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Label { text: root.data.title; font-size: 12px; font-weight: 600; color: C.strong; wrap: word-wrap; }
+            if root.data.text != "": Label { text: root.data.text; font-size: 12px; color: C.muted; wrap: word-wrap; }
+        }
+        if root.data.action != "": VerticalLayout {
+            alignment: center;
+            Btn { text: root.data.action; kind: "primary"; clicked => { root.act(); } }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconBtn { icon: Icons.close; size: 24px; icon-size: 16px; tip: "Close"; label: "Close this notice"; clicked => { root.close(); } }
         }
     }
 }
@@ -259,6 +297,9 @@ export component AppWindow inherits Window {
     in property <string> ov-sub;
     in property <string> banner-warn;
     in property <string> banner-bad;
+    in property <NoticeData> notice;
+    callback notice-act();
+    callback notice-close();
     in property <bool> guide-shown;
     in property <string> guide-drive;
     in property <[CardData]> cards;
@@ -751,6 +792,7 @@ export component AppWindow inherits Window {
                             if root.view == "overview": PageHead { title: "Overview"; sub: root.ov-sub; }
                             if root.view == "overview" && root.banner-warn != "": Banner { kind: "warn"; title: root.banner-warn; }
                             if root.view == "overview" && root.banner-bad != "": Banner { kind: "bad"; title: root.banner-bad; }
+                            if root.view == "overview" && root.notice.title != "": Notice { data: root.notice; act => { root.notice-act(); } close => { root.notice-close(); } }
                             if root.view == "overview" && root.guide-shown: guide := Rectangle {
                                 border-radius: 8px;
                                 border-width: 1px;
@@ -1514,7 +1556,7 @@ export component AppWindow inherits Window {
         background: #0000008c;
         TouchArea { clicked => { root.dialog-close(); } }
         dlg := Rectangle {
-            width: min(root.dialog.kind == "fwput" ? 520px : 460px, root.width - 32px);
+            width: min(root.dialog.kind == "fwput" || root.dialog.kind == "carried" ? 520px : 460px, root.width - 32px);
             height: dgl.preferred-height;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
@@ -1630,6 +1672,18 @@ export component AppWindow inherits Window {
                     }
                 }
                 if root.dialog.kind == "fwput": Rectangle { height: 16px; }
+                // carried over: what did not go to the new version, and why
+                if root.dialog.kind == "carried" && root.dialog.lines.length > 0: Label { text: root.dialog.a; font-size: 13px; font-weight: 600; color: C.strong; wrap: word-wrap; }
+                if root.dialog.kind == "carried" && root.dialog.lines.length > 0: Rectangle { height: 6px; }
+                if root.dialog.kind == "carried": VerticalLayout {
+                    spacing: 6px;
+                    for l in root.dialog.lines: HorizontalLayout {
+                        spacing: 8px;
+                        Label { text: "•"; color: C.warn; }
+                        Label { text: l; font-size: 13px; color: C.text; wrap: word-wrap; horizontal-stretch: 1; }
+                    }
+                }
+                if root.dialog.kind == "carried" && root.dialog.lines.length > 0: Rectangle { height: 16px; }
                 // the buttons
                 HorizontalLayout {
                     alignment: end;
@@ -1647,7 +1701,7 @@ export component AppWindow inherits Window {
                     if root.dialog.kind == "catimported" && root.dialog.flag: Btn { kind: "primary"; text: "Start BiosTuner again"; clicked => { root.dialog-action("restart-app"); } }
                     if root.dialog.kind == "delsnap": Btn { text: "Cancel"; clicked => { root.dialog-close(); } }
                     if root.dialog.kind == "delsnap": Btn { kind: "danger"; text: "Delete"; clicked => { root.dialog-action("delsnap"); } }
-                    if root.dialog.kind == "error": Btn { kind: "primary"; text: "OK"; clicked => { root.dialog-close(); } }
+                    if root.dialog.kind == "error" || root.dialog.kind == "carried": Btn { kind: "primary"; text: "OK"; clicked => { root.dialog-close(); } }
                 }
             }
         }

@@ -140,6 +140,14 @@ export struct FwData {
     more-label: string,
 }
 
+// A notice of the overview: kind (info, ok, warn), its text and the label of its button ("" for none).
+export struct NoticeData {
+    kind: string,
+    title: string,
+    text: string,
+    action: string,
+}
+
 // A dialog: kind picks the layout, the rest is its text.
 export struct DialogData {
     kind: string,

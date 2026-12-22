@@ -27,6 +27,8 @@ pub struct Settings {
     pub overview: Option<serde_json::Value>,
     /// The "how it works" strip on the overview is closed.
     pub guide_hidden: bool,
+    /// Notices of the overview the user closed (their keys).
+    pub notices_closed: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -47,6 +49,7 @@ pub struct Info {
     pub snapshot_custom: bool,
     pub overview: Option<serde_json::Value>,
     pub guide_hidden: bool,
+    pub notices_closed: Vec<String>,
     /// Stores a .CMO carries (settings outside them are shown only).
     pub profile_stores: Vec<String>,
 }
@@ -63,6 +66,19 @@ pub struct SeedInfo {
     pub board_matches: bool,
     /// Shown settings of the profile's stores that differ from the BIOS now.
     pub differs_from_bios: usize,
+    /// A snapshot of another BIOS version: what was carried over to this one.
+    pub carry: Option<CarryReport>,
+}
+
+/// The settings of a snapshot of another BIOS version, carried over to the installed one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CarryReport {
+    pub from_bios: String,
+    pub to_bios: String,
+    /// (setting, value)
+    pub carried: Vec<(String, String)>,
+    /// (setting, value, why it was not carried)
+    pub left: Vec<(String, String, String)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -136,6 +152,8 @@ pub trait Api: Send + Sync {
     fn set_snapshot_dir(&self, path: Option<String>) -> Result<String, String>;
     fn set_overview(&self, v: serde_json::Value);
     fn set_guide_hidden(&self, hidden: bool);
+    /// Remembers that a notice of the overview was closed.
+    fn close_notice(&self, key: &str);
     fn set_changes_hidden(&self, hidden: bool);
     fn set_window(&self, place: (i32, i32, u32, u32, bool));
     fn save_settings(&self);

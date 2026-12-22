@@ -53,6 +53,7 @@ pub struct Mock {
     pub overview: Option<serde_json::Value>,
     pub changes_hidden: bool,
     pub calls: Mutex<Calls>,
+    notices_closed: Mutex<Vec<String>>,
 }
 
 fn seed_of(kind: &str, label: &str, path: Option<&str>, differs: usize) -> SeedInfo {
@@ -63,8 +64,12 @@ fn seed_of(kind: &str, label: &str, path: Option<&str>, differs: usize) -> SeedI
         board: (kind == "cmo").then(|| "ROG-STRIX-X870-I-GAMING-WIFI".into()),
         board_matches: true,
         differs_from_bios: differs,
+        carry: None,
     }
 }
+
+/// The snapshot the mock took on BIOS 1681 before the update to the installed 1805.
+pub const OLD_SNAPSHOT: &str = "2026-12-18_13-21-02";
 
 impl Default for Mock {
     fn default() -> Self {
@@ -108,6 +113,7 @@ impl Mock {
             overview: None,
             changes_hidden: false,
             calls: Mutex::new(Calls::default()),
+            notices_closed: Mutex::new(vec![]),
         }
     }
 
@@ -137,7 +143,9 @@ impl Mock {
 
     pub fn snaps() -> Vec<Manifest> {
         let m = |name: &str, time, reason: &str| Manifest { name: name.into(), time, bios: "1805".into(), reason: reason.into(), stores: vec!["x".into(); 31] };
-        vec![m("2026-12-19_14-05-36", 1797689136, "before the BIOS update to 1817"), m("2026-12-19_13-12-27", 1797685947, "taken by hand")]
+        let mut old = m(OLD_SNAPSHOT, 1797600062, "before the BIOS update to 1805");
+        old.bios = "1681".into();
+        vec![m("2026-12-19_14-05-36", 1797689136, "before the BIOS update to 1817"), m("2026-12-19_13-12-27", 1797685947, "taken by hand"), old]
     }
 }
 
@@ -167,6 +175,7 @@ impl Api for Mock {
             snapshot_dir: sd.unwrap_or_else(|| "D:\\Tools\\BiosTuner\\BiosTunerData\\snapshots".into()),
             overview: self.overview.clone(),
             guide_hidden: false,
+            notices_closed: self.notices_closed.lock().unwrap().clone(),
             profile_stores: ["AMD_PBS_SETUP", "AMITSESetup", "AmdSetupRPL", "AodSetupRpl", "AsusHwmSetupOneof", "AsusQFanSetupData", "NetworkStackVar", "Setup", "SetupLedData", "UsbSupport", "VARSTORE_OCMR_SETTINGS_NAME"]
                 .iter()
                 .map(|s| s.to_string())
@@ -207,6 +216,10 @@ impl Api for Mock {
         self.calls.lock().unwrap().overview = Some(v);
     }
 
+    fn close_notice(&self, key: &str) {
+        self.notices_closed.lock().unwrap().push(key.into());
+    }
+
     fn set_guide_hidden(&self, hidden: bool) {
         self.calls.lock().unwrap().guide_hidden = Some(hidden);
     }
@@ -235,7 +248,19 @@ impl Api for Mock {
     }
 
     fn seed_snapshot(&self, name: &str) -> Result<SeedValues, String> {
-        *self.seed.lock().unwrap() = seed_of("snapshot", &format!("snapshot {name}"), None, 2);
+        let mut s = seed_of("snapshot", &format!("snapshot {name}"), None, 2);
+        if name == OLD_SNAPSHOT {
+            s.label = format!("snapshot {name} (BIOS 1681)");
+            s.differs_from_bios = 5;
+            let c = |a: &str, b: &str| (a.to_string(), b.to_string());
+            s.carry = Some(CarryReport {
+                from_bios: "1681".into(),
+                to_bios: "1805".into(),
+                carried: vec![c("PBO Limits", "Manual"), c("PPT Limit", "200000"), c("TDC Limit", "160000"), c("EDC Limit", "225000"), c("Curve Optimizer", "All Cores")],
+                left: vec![("Memory Training Mode".into(), "Fast".into(), "BIOS 1805 has no such setting".into())],
+            });
+        }
+        *self.seed.lock().unwrap() = s;
         Ok(self.seed_values())
     }
 
