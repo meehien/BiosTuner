@@ -53,6 +53,8 @@ export struct NavRow {
     depth: int,
     on: bool,
     inpath: bool,
+    // The BIOS never shows this page.
+    extra: bool,
     pending: int,
     twist: bool,
     open: bool,
@@ -72,6 +74,9 @@ export struct SettingData {
     lock-tip: string,
     // An empty slot.
     unused: bool,
+    // The BIOS never shows it.
+    extra: bool,
+    extra-tip: string,
     changed: bool,
     changed-tip: string,
     ctl: string,
@@ -93,7 +98,7 @@ export struct SettingData {
 // A core of AMD Overclocking's per-core Curve Optimizer.
 export struct CoreData { k: int, value: string, ref: string, err: string, pending: bool }
 
-export struct SubForm { key: string, title: string, count: string, pend: string }
+export struct SubForm { key: string, title: string, count: string, pend: string, extra: bool }
 export struct Crumb { key: string, title: string }
 export struct Change { id: string, name: string, path: string, from: string, to: string }
 export struct DiffRow { name: string, path: string, from: string, to: string, locked: bool }

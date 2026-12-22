@@ -312,6 +312,7 @@ pub fn assemble(bios: &str, board: &str, sets: Vec<Formset>, fields: &[Field]) -
                     wmi: None,
                     unused_if_zero: None,
                     internal: false,
+                    never_shown: false,
                 });
             }
         }

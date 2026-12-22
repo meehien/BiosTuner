@@ -119,6 +119,14 @@ fn main() {
     s.shot("14-dimm-fit-pro");
     with_app(|a| a.set_show_hidden(true));
     s.shot("15-dimm-fit-pro-with-hidden-settings");
+    // The settings the BIOS never shows, in violet.
+    with_app(|a| a.search("nitro"));
+    s.shot("16-settings-the-bios-never-shows");
+    with_app(|a| {
+        a.search("");
+        a.nav_go("form:setup/0x2715");
+    });
+    s.shot("17-advanced-with-hidden-pages");
     with_app(|a| a.card_release());
     drop(ui);
 }

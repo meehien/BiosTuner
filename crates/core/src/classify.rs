@@ -132,6 +132,40 @@ pub fn classify(cat: &mut Catalog) {
             None => {}
         }
     }
+    mark_never_shown(cat);
+}
+
+/// Marks the pages and settings the BIOS shows for no value of any setting: a condition of their own, or of a page
+/// above, that is constant. A setting is left unmarked when the BIOS shows it elsewhere: the same field on another
+/// page, or the same name on the same page (the number behind an ASUS text field).
+fn mark_never_shown(cat: &mut Catalog) {
+    let at: HashMap<&str, usize> = cat.forms.iter().enumerate().map(|(k, f)| (f.id.as_str(), k)).collect();
+    let page: Vec<bool> = (0..cat.forms.len())
+        .map(|k| {
+            let (mut f, mut seen) = (Some(k), std::collections::HashSet::new());
+            while let Some(k) = f.filter(|k| seen.insert(*k)) {
+                if crate::cond::never_shown(&cat.forms[k].cond) {
+                    return true;
+                }
+                f = cat.forms[k].parent.as_deref().and_then(|p| at.get(p)).copied();
+            }
+            false
+        })
+        .collect();
+    let hidden: Vec<bool> = cat.items.iter().map(|i| crate::cond::never_shown(&i.cond) || i.form.as_deref().and_then(|f| at.get(f)).is_some_and(|k| page[*k])).collect();
+    let field = |i: &Item| Some((i.store.clone()?, i.offset?));
+    let name = |i: &Item| (i.form.clone(), i.prompt.trim_matches([' ', '-']).to_lowercase());
+    let shown = || cat.items.iter().zip(&hidden).filter(|(i, h)| !**h && !i.internal).map(|(i, _)| i);
+    let fields: std::collections::HashSet<_> = shown().filter_map(field).collect();
+    let names: std::collections::HashSet<_> = shown().map(name).collect();
+    let marks: Vec<bool> =
+        cat.items.iter().zip(&hidden).map(|(i, h)| *h && !i.internal && i.unused_if_zero.is_none() && !field(i).is_some_and(|f| fields.contains(&f)) && !names.contains(&name(i))).collect();
+    for (i, m) in cat.items.iter_mut().zip(marks) {
+        i.never_shown = m;
+    }
+    for (f, m) in cat.forms.iter_mut().zip(page) {
+        f.never_shown = m;
+    }
 }
 
 /// A choice whose options are all placeholders or empty (a list the firmware fills, e.g. the drives): numbered.
@@ -233,6 +267,38 @@ mod tests {
         assert!(vis(&c, &d.id, &[("setup/0x338", 1), (&key, 0)]).unused);
         let v = vis(&c, &d.id, &[("setup/0x338", 1), (&key, 1)]);
         assert!(!v.hidden && !v.unused);
+    }
+
+    /// Marked settings are hidden for every value; the ones the BIOS shows under a twin are not marked.
+    #[test]
+    fn never_shown_settings() {
+        for v in Catalog::versions() {
+            let c = Catalog::builtin_for(v).unwrap();
+            let by = |p: &str, form: &str| {
+                c.items.iter().filter(|i| i.prompt.trim_matches([' ', '-']) == p && i.form.as_deref() == Some(form)).map(|i| i.never_shown).collect::<Vec<_>>()
+            };
+            // The number behind the text field the BIOS shows.
+            assert_eq!(by("BCLK Frequency", "setup/0x2714"), [false, false], "{v}");
+            // Hidden by SuppressIf TRUE on the page itself.
+            // Its namesake in AMD Overclocking is another setting, which the BIOS shows.
+            let nitro: Vec<_> = c.items.iter().filter(|i| i.prompt.trim() == "DDR5 Nitro Mode").map(|i| (i.id.starts_with("aod/"), i.never_shown)).collect();
+            assert!(nitro.contains(&(false, true)) && nitro.contains(&(true, false)), "{v}: {nitro:?}");
+            // A second copy of a control that is on the page.
+            assert_eq!(by("VRM Heatsink Fan Q-Fan Control", "setup/0x2768"), [false, false], "{v}");
+            // Two links lead to it, and only the first is never shown.
+            let hdd = c.forms.iter().find(|f| f.title.as_deref() == Some("HDD Password")).unwrap();
+            assert!(!hdd.never_shown, "{v}");
+            let acpi = c.forms.iter().find(|f| f.title.as_deref() == Some("ACPI Settings")).unwrap();
+            assert!(acpi.never_shown, "{v}");
+            // Nothing the app lists without the hidden settings is marked, whatever the values.
+            for x in [0u64, 1, 2, 255] {
+                for i in c.items.iter().filter(|i| i.never_shown) {
+                    let own = item_visibility(i, &|_| Some(x)).hidden;
+                    let page = i.form.as_deref().and_then(|f| c.forms.iter().find(|p| p.id == f)).is_some_and(|p| p.never_shown);
+                    assert!(own || page, "{v}: {} is shown when every setting is {x}", i.id);
+                }
+            }
+        }
     }
 
     /// The firmware's own data stays hidden whatever its value.
