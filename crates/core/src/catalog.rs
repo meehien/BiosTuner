@@ -1,6 +1,6 @@
 //! The settings catalogue of one BIOS version: every setup question with its store (UEFI variable), offset, size,
 //! options, range, default, menu form and the BIOS's own show/hide conditions, plus how Windows can write it.
-//! Made by tools/make-catalog.py from the BIOS image (docs/new-bios-version.md). The catalogues in catalog/ are built
+//! Made from ASUS's .CAP of the version (make_catalog.rs, docs/new-bios-version.md). The catalogues in catalog/ are built
 //! into the program; a catalogue file (`BiosTuner-cli catalogue export`) carries one catalogue with its profile
 //! template and can be imported into BiosTunerData/catalogues, where it takes precedence over the built-in one.
 

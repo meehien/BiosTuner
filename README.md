@@ -26,7 +26,7 @@ Ai Tweaker keeps some settings twice, as text and as a number next to it (the DR
 
 ## Settings catalogues
 
-BiosTuner knows the settings of a BIOS version from its catalogue (`catalog/<version>/catalog.json`): the UEFI variable of each setting, its offset and size, the options, range and default, the menu page and the conditions of the setup screen. The repository has the catalogues of BIOS 1805 and 1817. `tools/make-catalog-from-capsule.sh` makes one from ASUS's capsule using the IFR dumps of IFRExtractor-RS, and [docs/new-bios-version.md](docs/new-bios-version.md) has the steps I use for a new version. A catalogue file can also be imported in the app (Settings), in which case it is used instead of the built-in one for that version.
+BiosTuner knows the settings of a BIOS version from its catalogue (`catalog/<version>/catalog.json`): the UEFI variable of each setting, its offset and size, the options, range and default, the menu page and the conditions of the setup screen. The repository has the catalogues of BIOS 1805 and 1817. For another version the app makes the catalogue itself from ASUS's capsule, once the download passed its checks in BIOS update. It keeps the result in `BiosTunerData\catalogues` so that it is there after the flash. The catalogue comes from the four setup modules of the image, i.e. their HII forms and strings, and the field names come from the C typedefs of the settings stores which ASUS keeps in the image too. `BiosTuner-cli catalogue from-capsule` does the same from the command line, and the steps I use to add a version to the repository are in [new-bios-version](docs/new-bios-version.md) in docs. A catalogue file can also be imported in the app (Settings), in which case it is used instead of the built-in one for that version.
 
 ## Portable
 
@@ -60,7 +60,7 @@ BiosTuner-cli set ID=VALUE... [--dry-run]
 
 ## Building
 
-The Windows binaries are cross-compiled on Linux with MinGW (`x86_64-pc-windows-gnu`), and the Containerfile in build has everything needed, i.e. Rust, MinGW, the fontconfig headers and fonts for the tests of the window and Python for the catalogue tools. From the root of the repository:
+The Windows binaries are cross-compiled on Linux with MinGW (`x86_64-pc-windows-gnu`), and the Containerfile in build has everything needed, i.e. Rust, MinGW, the fontconfig headers and fonts for the tests of the window and Python for the icon. From the root of the repository:
 
 ```
 BIOSTUNER_TEST_CMO=/path/to/a-profile-your-bios-saved.CMO cargo test

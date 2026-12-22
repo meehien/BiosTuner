@@ -25,8 +25,11 @@ const HELP: &str = "BiosTuner-cli: the BIOS settings of this PC from Windows (ru
   BiosTuner-cli drives                       the drives a profile or a BIOS file can go to
   BiosTuner-cli catalogue list               the settings catalogues (built in and imported) and the one in use
   BiosTuner-cli catalogue export VER [OUT]   a built-in catalogue as a file to import elsewhere
+  BiosTuner-cli catalogue from-capsule FILE.CAP VER [DIR]
+                                             the catalogue of a BIOS version from ASUS's .CAP: DIR/catalog.json and
+                                             DIR/struct-fields.tsv (DIR: catalog/VER)
   BiosTuner-cli catalogue make CATALOG.json PROFILE.CMO [OUT]
-                                             a catalogue file from make-catalog's output and a .CMO saved by that BIOS
+                                             a catalogue file from a catalog.json and a .CMO saved by that BIOS
   BiosTuner-cli catalogue import FILE        use a catalogue file (copied into BiosTunerData/catalogues)
   BiosTuner-cli catalogue compare A B        what differs for a profile between two catalogues (versions or files)
   BiosTuner-cli cmo template IN.CMO OUT.cmo  a profile template: the .CMO with every settings block zeroed
@@ -326,6 +329,16 @@ fn run() -> Result<()> {
                     std::fs::write(&out, c.to_file()?)?;
                     println!("{}: BIOS {}, {} settings, template: {}", out.display(), c.bios, c.items.len(), if c.profile_template.is_some() { "yes" } else { "no" });
                 }
+                Some("from-capsule") => {
+                    let (capf, ver) = (rest.get(1).context("which .CAP?")?, rest.get(2).context("which BIOS version?")?);
+                    let board = if system.board.is_empty() { cat.board.clone() } else { system.board.clone() };
+                    let made = biostuner_core::make_catalog::from_capsule(&std::fs::read(capf).with_context(|| format!("read {capf}"))?, ver, &board)?;
+                    let dir = rest.get(3).map(PathBuf::from).unwrap_or_else(|| Path::new("catalog").join(ver));
+                    std::fs::create_dir_all(&dir)?;
+                    std::fs::write(dir.join("catalog.json"), serde_json::to_string(&made.catalog)?)?;
+                    std::fs::write(dir.join("struct-fields.tsv"), biostuner_core::make_catalog::fields_tsv(&made.fields))?;
+                    println!("{}: BIOS {ver} of {board}, {} settings in {} pages, {} store fields", dir.display(), made.catalog.items.len(), made.catalog.forms.len(), made.fields.len());
+                }
                 Some("make") => {
                     let (json, tmpl) = (rest.get(1).context("which catalog.json?")?, rest.get(2).context("which .CMO or template?")?);
                     let mut c = Catalog::parse(&std::fs::read_to_string(json)?)?;
@@ -352,7 +365,7 @@ fn run() -> Result<()> {
                         println!("  {l}");
                     }
                 }
-                _ => bail!("catalogue list | export VERSION|FILE [OUT] | make CATALOG.json PROFILE.CMO [OUT] | import FILE | compare A B"),
+                _ => bail!("catalogue list | export VERSION|FILE [OUT] | from-capsule FILE.CAP VERSION [DIR] | make CATALOG.json PROFILE.CMO [OUT] | import FILE | compare A B"),
             }
         }
         "firmware" => {

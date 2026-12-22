@@ -181,7 +181,7 @@ impl Api for Mock {
     fn catalogues(&self) -> Vec<Available> {
         ["1805", "1817"]
             .iter()
-            .map(|b| Available { bios: b.to_string(), board: "ROG STRIX X870-I GAMING WIFI".into(), source: "built in".into(), items: 2926, template: true })
+            .map(|b| Available { bios: b.to_string(), board: "ROG STRIX X870-I GAMING WIFI".into(), source: "built in".into(), items: 2928, template: true })
             .collect()
     }
 
@@ -189,7 +189,7 @@ impl Api for Mock {
         self.calls.lock().unwrap().imported = Some(path.into());
         Ok(Imported {
             bios: "1805".into(),
-            items: 2926,
+            items: 2928,
             path: "D:\\Tools\\BiosTuner\\BiosTunerData\\catalogues\\rog-strix-x870-i-gaming-wifi-bios-1805-settings-catalogue.json".into(),
             for_this_bios: true,
         })
@@ -319,6 +319,8 @@ impl Api for Mock {
             board_matches: true,
             project: "A5573".into(),
             notes: vec![],
+            catalogue: if ["1805", "1817"].contains(&release.version.as_str()) { "built in".into() } else { "made from this file, 2928 settings".into() },
+            catalogue_ok: true,
         })
     }
 

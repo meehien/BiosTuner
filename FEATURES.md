@@ -2,6 +2,11 @@
 
 What each version added, with the issue it came from.
 
+## 0.13.0 (#29)
+- The app makes the settings catalogue of a new BIOS version itself (#29). When a downloaded capsule passed its checks and BiosTuner has no catalogue for its version, the app reads the four setup modules out of the .CAP and puts the catalogue into BiosTunerData\catalogues, so that profiles can be written after the flash. The list of checks shows the result. The same is in the CLI as `catalogue from-capsule`, which replaces the shell script and the four Python scripts that needed UEFIExtract and IFRExtractor-RS on Linux.
+- On the capsules of 1681, 1805 and 1817 the Rust code gives the catalogues of the old tools, with two settings of AMD CBS more: PROM21 Chipset Specific Features, once for each PROM21. The Python script lost both of them because it took each help line beginning with a hex number and a colon (0x40: for example) for a new opcode. The built-in catalogues of 1805 and 1817 were made again with the Rust code.
+- The firmware page marked only the built-in versions as ready, however it counts the imported catalogues of this board now, as well as the ones made from a capsule.
+
 ## 0.12.1 (#28)
 - The move and close buttons of a card no longer flicker or hide under the pointer (#28), because the hover area of a card now holds them. They are two 24x24 px buttons at the top right which fade in, and every other button of the UI is at least 24 px as well. A test moves the pointer onto the buttons of a card and of a setting to check that they stay, and the layout test fails on any button that is smaller.
 

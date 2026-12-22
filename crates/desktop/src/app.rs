@@ -1356,7 +1356,12 @@ impl App {
 
     fn fw_downloaded(&mut self, r: Result<Checked, String>) {
         match r {
-            Ok(c) => self.fw.checked = Some(c),
+            Ok(c) => {
+                if c.catalogue_ok && !self.info.catalogues.contains(&c.version) {
+                    self.info.catalogues.push(c.version.clone());
+                }
+                self.fw.checked = Some(c);
+            }
             Err(e) => self.error("", &e),
         }
         self.fw.busy.clear();
@@ -2446,11 +2451,15 @@ impl App {
             f.checked = true;
             f.checked_ok = ok;
             f.checked_title = sv(format!("BIOS {} {}", c.version, if ok { "passed every check" } else { "did not pass the checks" }));
-            f.checks = model(vec![
+            let mut checks = vec![
                 CheckRow { t: sv("SHA-256 matches ASUS’s"), ok: c.sha256_matches },
                 CheckRow { t: sv("AMI signed capsule, sizes right"), ok: c.capsule_ok },
                 CheckRow { t: sv(format!("for {} ({})", if c.board_in_capsule.is_empty() { "?" } else { &c.board_in_capsule }, c.project)), ok: c.board_matches },
-            ]);
+            ];
+            if !c.catalogue.is_empty() {
+                checks.push(CheckRow { t: sv(format!("Settings catalogue: {}", c.catalogue)), ok: c.catalogue_ok });
+            }
+            f.checks = model(checks);
             f.sha = sv(&c.sha256);
             f.notes = model(c.notes.iter().map(sv).collect());
             f.can_put = self.fw.busy.is_empty() && drive.is_some();
