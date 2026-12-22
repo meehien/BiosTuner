@@ -23,7 +23,7 @@ use crate::fmt::*;
 use crate::layout::{self, Layout};
 use crate::{
     AppWindow, Bar, CardData, Change, CheckRow, ChipData, CoreData, Crumb, DiffRow, FileRow, FootSeg, FwData, KV, NavRow,
-    ProfileRow, ReleaseRow, SettingData, Slot, SnapRow, SubForm, TwoCol,
+    NoticeData, ProfileRow, ReleaseRow, SettingData, Slot, SnapRow, SubForm, TwoCol,
 };
 
 // ---------------------------------------------------------------------------------------------------- state
@@ -62,6 +62,8 @@ pub enum Dialog {
     CatImported(Imported),
     DelSnap(String),
     FwPut(Checked),
+    /// What a snapshot of another BIOS version carried over (the report is in the seed).
+    Carried,
     Error { title: String, text: String },
 }
 
@@ -1115,8 +1117,9 @@ impl App {
         };
         match r {
             Ok(v) => {
+                let carried = v.seed.carry.is_some();
                 self.apply_seed(v);
-                self.dialog = None;
+                self.dialog = carried.then_some(Dialog::Carried);
             }
             Err(e) => self.error("Could not read it", &e),
         }
@@ -1552,6 +1555,39 @@ impl App {
 
     pub fn add_card(&mut self) {
         self.dialog = Some(Dialog::AddCard);
+    }
+
+    /// The notice of the overview: a key (what it is about, for closing it), its text and what its button does.
+    fn notice(&self) -> Option<(String, NoticeData)> {
+        let installed = &self.info.system.bios;
+        let closed = |k: &str| self.info.notices_closed.iter().any(|c| c == k);
+        // After a BIOS update: the snapshot taken before it holds the settings of the old version.
+        let reason = format!("before the BIOS update to {installed}");
+        if let Some(m) = self.snaps.as_ref().and_then(|l| l.iter().find(|m| m.reason == reason && &m.bios != installed && !closed(&format!("carry:{}", m.name)))) {
+            return Some((
+                format!("carry:{}", m.name),
+                NoticeData {
+                    kind: sv("info"),
+                    title: sv(format!("BIOS {installed} is installed: your settings of BIOS {} are in the snapshot of {}", m.bios, fmt_time(m.time))),
+                    text: sv("BiosTuner carries them over to the new version as the values to start from. Nothing is written until you save a profile and load it in the BIOS."),
+                    action: sv("Carry over"),
+                },
+            ));
+        }
+        None
+    }
+
+    pub fn notice_act(&mut self) {
+        let Some((key, _)) = self.notice() else { return };
+        if let Some(name) = key.strip_prefix("carry:") {
+            self.start_from(SeedCmd::Snapshot(name.into()));
+        }
+    }
+
+    pub fn notice_close(&mut self) {
+        let Some((key, _)) = self.notice() else { return };
+        self.api.close_notice(&key);
+        self.info.notices_closed.push(key);
     }
 
     pub fn guide_hide(&mut self) {
@@ -2302,6 +2338,7 @@ impl App {
         ui.set_banner_warn(sv(if self.info.bios_matches { String::new() } else { format!("BIOS {} installed, catalogue {}. .CMO writing disabled.", self.info.system.bios, self.info.catalogue_bios) }));
         ui.set_banner_bad(sv(self.info.nvram_error.as_ref().map(|e| format!("Firmware variables not readable: {e}")).unwrap_or_default()));
         ui.set_guide_shown(!self.guide_hidden);
+        ui.set_notice(self.notice().map(|(_, n)| n).unwrap_or_default());
         let lay = self.lay();
         let valid: Vec<String> = self
             .cards
@@ -2734,6 +2771,26 @@ impl App {
                 x.title = sv(format!("Put BIOS {} on {}?", c.version, drive));
                 x.lines = model(lines.into_iter().map(sv).collect());
                 x.a = sv(format!("Put on {drive}"));
+            }
+            Dialog::Carried => {
+                let Some(c) = self.seed.as_ref().and_then(|s| s.carry.clone()) else {
+                    ui.set_has_dialog(false);
+                    return;
+                };
+                x.kind = sv("carried");
+                x.title = sv(format!("Settings of BIOS {} carried over to {}", c.from_bios, c.to_bios));
+                x.text = sv(if c.carried.is_empty() {
+                    format!("The snapshot holds no setting changed from the defaults of BIOS {} that BIOS {} has too.", c.from_bios, c.to_bios)
+                } else {
+                    format!(
+                        "{} {} now the values to start from, on top of the BIOS as it is. Nothing is written until a profile is saved and loaded in the BIOS.",
+                        plural(c.carried.len(), "setting", "settings"),
+                        if c.carried.len() == 1 { "is" } else { "are" }
+                    )
+                });
+                x.list = model(c.carried.iter().map(|(a, b)| TwoCol { a: sv(a), b: sv(b) }).collect());
+                x.a = sv(if c.left.is_empty() { String::new() } else { format!("Not carried ({})", c.left.len()) });
+                x.lines = model(c.left.iter().map(|(p, v, why)| sv(format!("{p} ({v}): {why}"))).collect());
             }
             Dialog::Error { title, text } => {
                 x.kind = sv("error");

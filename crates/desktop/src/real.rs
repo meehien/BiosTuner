@@ -12,7 +12,7 @@ use biostuner_core::live::{self, Live};
 use biostuner_core::nvram::Nvram;
 use biostuner_core::snapshot::{self, Manifest};
 use biostuner_core::state::State as Stores;
-use biostuner_core::{catalog, make_catalog, paths, sys};
+use biostuner_core::{carry, catalog, make_catalog, paths, sys};
 
 use crate::api::*;
 
@@ -117,6 +117,12 @@ impl Real {
         v
     }
 
+    /// A snapshot of another BIOS version carried over to the installed one, with the catalogue of its version;
+    /// None for a snapshot of the installed version.
+    fn carried(&self, dir: &std::path::Path, name: &str, now: &Stores) -> Result<Option<(Catalog, carry::Carry)>, String> {
+        carry::from_snapshot(&self.cat, dir, name, now, &sys::system().board, self.sub("catalogues").ok().as_deref()).map_err(ferr)
+    }
+
     fn bios_state(&self) -> Result<Stores, String> {
         Ok(Stores::read(&self.cat, self.nv()?))
     }
@@ -155,6 +161,7 @@ impl Api for Real {
             snapshot_custom: set.snapshot_dir.is_some(),
             overview: set.overview,
             guide_hidden: set.guide_hidden,
+            notices_closed: set.notices_closed,
             profile_stores: cmo::profile_stores(&self.cat).into_iter().map(|(s, _)| s.to_string()).collect(),
         }
     }
@@ -204,6 +211,15 @@ impl Api for Real {
         self.save_settings();
     }
 
+    fn close_notice(&self, key: &str) {
+        let mut set = self.settings.lock().unwrap();
+        if !set.notices_closed.iter().any(|k| k == key) {
+            set.notices_closed.push(key.into());
+        }
+        drop(set);
+        self.save_settings();
+    }
+
     fn set_guide_hidden(&self, hidden: bool) {
         self.settings.lock().unwrap().guide_hidden = hidden;
         self.save_settings();
@@ -234,7 +250,7 @@ impl Api for Real {
 
     fn seed_bios(&self) -> Result<SeedValues, String> {
         let state = self.bios_state()?;
-        let info = SeedInfo { kind: "bios".into(), label: format!("BIOS {}", sys::system().bios), path: None, board: None, board_matches: true, differs_from_bios: 0 };
+        let info = SeedInfo { kind: "bios".into(), label: format!("BIOS {}", sys::system().bios), path: None, board: None, board_matches: true, differs_from_bios: 0, carry: None };
         self.set_seed(info, state, None)
     }
 
@@ -246,6 +262,7 @@ impl Api for Real {
         state.stores.extend(c.state(&self.cat).stores);
         let board_matches = c.board.eq_ignore_ascii_case(&firmware::model_of(&sys::system().board));
         let info = SeedInfo {
+            carry: None,
             kind: "cmo".into(),
             label: file_name(path),
             path: Some(path.into()),
@@ -256,10 +273,30 @@ impl Api for Real {
         self.set_seed(info, state, Some(c.text))
     }
 
+    /// Starting point: a snapshot. One of another BIOS version (taken before an update) is read with the catalogue
+    /// of its version and its settings are carried over to the installed one (carry.rs).
     fn seed_snapshot(&self, name: &str) -> Result<SeedValues, String> {
         let now = self.bios_state()?;
+        let dir = self.snap_dir()?;
+        if let Some((old, c)) = self.carried(&dir, name, &now)? {
+            let info = SeedInfo {
+                kind: "snapshot".into(),
+                label: format!("snapshot {name} (BIOS {})", old.bios),
+                path: None,
+                differs_from_bios: cmo::differences(&self.cat, &now, &c.state).len(),
+                board: None,
+                board_matches: true,
+                carry: Some(CarryReport {
+                    from_bios: old.bios.clone(),
+                    to_bios: self.cat.bios.clone(),
+                    carried: c.carried.iter().map(|x| (x.prompt.clone(), x.value.clone())).collect(),
+                    left: c.left.iter().map(|x| (x.prompt.clone(), x.value.clone(), x.why.clone())).collect(),
+                }),
+            };
+            return self.set_seed(info, c.state, None);
+        }
         let mut state = now.clone();
-        state.stores.extend(snapshot::load(&self.cat, &self.snap_dir()?, name).map_err(ferr)?.stores);
+        state.stores.extend(snapshot::load(&self.cat, &dir, name).map_err(ferr)?.stores);
         let info = SeedInfo {
             kind: "snapshot".into(),
             label: format!("snapshot {name}"),
@@ -267,6 +304,7 @@ impl Api for Real {
             differs_from_bios: cmo::differences(&self.cat, &now, &state).len(),
             board: None,
             board_matches: true,
+            carry: None,
         };
         self.set_seed(info, state, None)
     }
@@ -366,10 +404,18 @@ impl Api for Real {
         snapshot::take(&self.cat, &s, &self.snap_dir()?, reason).map_err(err)
     }
 
-    /// Every setting that differs between a snapshot and now: (id, then, now).
+    /// Every setting that differs between a snapshot and now: (id, then, now). For a snapshot of another BIOS
+    /// version: the settings it carries over, with their values in the installed version.
     fn snapshot_diff(&self, name: &str) -> Result<Diff, String> {
         let now = self.bios_state()?;
-        let then = snapshot::load(&self.cat, &self.snap_dir()?, name).map_err(err)?;
+        let dir = self.snap_dir()?;
+        let then = match self.carried(&dir, name, &now)? {
+            Some((_, c)) => {
+                let ids: std::collections::HashSet<String> = c.carried.into_iter().map(|x| x.id).collect();
+                return Ok(self.cat.items.iter().filter(|i| ids.contains(&i.id)).map(|i| (i.id.clone(), c.state.value(i), now.value(i))).collect());
+            }
+            None => snapshot::load(&self.cat, &dir, name).map_err(err)?,
+        };
         Ok(self
             .cat
             .items

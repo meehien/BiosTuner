@@ -501,7 +501,7 @@ dependencies = [
 
 [[package]]
 name = "biostuner-cli"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "anyhow",
  "biostuner-core",
@@ -510,7 +510,7 @@ dependencies = [
 
 [[package]]
 name = "biostuner-core"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -526,7 +526,7 @@ dependencies = [
 
 [[package]]
 name = "biostuner-desktop"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "anyhow",
  "arboard",

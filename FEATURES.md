@@ -2,6 +2,11 @@
 
 What each version added, with the issue it came from.
 
+## 0.14.0 (#30)
+- The settings of the old BIOS version go over to the new one after an update (#30). The snapshot BiosTuner takes before it puts a BIOS update on the drive was read with the catalogue of the installed version until now, which is only right as long as nothing moved. It is read with the catalogue of its own version now. Every setting the BIOS showed and that was not at the default of that version goes to the same setting of the new version (same id and prompt, else the same field of the same store, else the same prompt on a page of the same title), on top of the BIOS as it is after the flash. A choice keeps its option by name and a number has to be in the new range. The result is the starting point, and a dialog lists what went over and why the rest did not.
+- After an update there is a notice on the overview with a button that takes that snapshot to the new version, and it stays until the user closes it. The CLI does the same for cmo write --from snapshot:NAME and for diff NAME.
+- A tuned profile saved by 1805 goes over to the catalogue of 1817 with 223 settings, and to the one of 1681 as well, where 763 settings of the profile's stores differ from 1805. A choice holding a value that is none of its options is left out, because the firmware set it.
+
 ## 0.13.0 (#29)
 - The app makes the settings catalogue of a new BIOS version itself (#29). When a downloaded capsule passed its checks and BiosTuner has no catalogue for its version, the app reads the four setup modules out of the .CAP and puts the catalogue into BiosTunerData\catalogues, so that profiles can be written after the flash. The list of checks shows the result. The same is in the CLI as `catalogue from-capsule`, which replaces the shell script and the four Python scripts that needed UEFIExtract and IFRExtractor-RS on Linux.
 - On the capsules of 1681, 1805 and 1817 the Rust code gives the catalogues of the old tools, with two settings of AMD CBS more: PROM21 Chipset Specific Features, once for each PROM21. The Python script lost both of them because it took each help line beginning with a hex number and a colon (0x40: for example) for a new opcode. The built-in catalogues of 1805 and 1817 were made again with the Rust code.

@@ -10,7 +10,7 @@ I wrote it for an X870-I, however other ASUS AM5 boards that use the same setup 
 
 - Shows every setting of the BIOS with its options, range, default and the BIOS's own rules on when a setting is hidden or greyed out (the menus look as in the setup screen, i.e. Ai Tweaker, AMD Overclocking, Advanced, AMD CBS, AMD PBS, Boot, Monitor and Tool).
 - Loads the values from the BIOS as it is now, from a .CMO or from a snapshot, and saves all of them with the changes as a new .CMO on a USB drive of your choice.
-- Keeps snapshots of the settings, so you can compare them with the BIOS later or start a new profile from one.
+- Keeps snapshots of the settings, so you can compare them with the BIOS later or start a new profile from one. BiosTuner takes one before it puts a BIOS update on the drive, and after the update it carries the settings of that snapshot over to the new version: every setting that was not at its default goes to the same setting of the new version, and the ones that cannot go over are listed with the reason.
 - Downloads the BIOS versions ASUS has for the board, checks them (SHA-256 from ASUS, the signed capsule and the board name) and copies the .CAP to the drive for EZ Flash 3.
 - Shows the CPU power, clocks and load from the performance counters of Windows (read only, no driver).
 

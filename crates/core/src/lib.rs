@@ -3,6 +3,7 @@
 //! the CPU uses now.
 
 pub mod apply;
+pub mod carry;
 pub mod catalog;
 pub mod cmo;
 pub mod cond;
