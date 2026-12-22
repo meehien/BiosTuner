@@ -1559,7 +1559,7 @@ export component AppWindow inherits Window {
         background: #0000008c;
         TouchArea { clicked => { root.dialog-close(); } }
         dlg := Rectangle {
-            width: min(root.dialog.kind == "fwput" || root.dialog.kind == "carried" ? 520px : 460px, root.width - 32px);
+            width: min(root.dialog.kind == "fwput" || root.dialog.kind == "carried" || (root.dialog.kind == "save" && root.dialog.lines.length > 0) ? 520px : 460px, root.width - 32px);
             height: dgl.preferred-height;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
@@ -1618,6 +1618,18 @@ export component AppWindow inherits Window {
                     }
                 }
                 if root.dialog.list.length > 0: Rectangle { height: 16px; }
+                // what to check before saving
+                if root.dialog.kind == "save" && root.dialog.lines.length > 0: Label { text: "Check before you load it"; font-size: 13px; font-weight: 600; color: C.warn; wrap: word-wrap; }
+                if root.dialog.kind == "save" && root.dialog.lines.length > 0: Rectangle { height: 6px; }
+                if root.dialog.kind == "save" && root.dialog.lines.length > 0: VerticalLayout {
+                    spacing: 6px;
+                    for l in root.dialog.lines: HorizontalLayout {
+                        spacing: 8px;
+                        Label { text: "•"; font-size: 12px; color: C.warn; }
+                        Label { text: l; font-size: 12px; color: C.text; wrap: word-wrap; horizontal-stretch: 1; }
+                    }
+                }
+                if root.dialog.kind == "save" && root.dialog.lines.length > 0: Rectangle { height: 16px; }
                 // choices: start from / add a card
                 if root.dialog.kind == "seed": VerticalLayout {
                     spacing: 6px;

@@ -2,6 +2,7 @@
 //! (directly for AMD Overclocking, through ASUS's WMI interface for the Setup store), snapshots, profiles and what
 //! the CPU uses now.
 
+pub mod advice;
 pub mod apply;
 pub mod carry;
 pub mod catalog;

@@ -79,7 +79,7 @@ pub fn carry(old: &Catalog, then: &State, new: &Catalog, now: &State) -> Carry {
     let mut taken = HashSet::new();
     for it in old.items.iter().filter(|i| in_profile(old, i) && matches!(i.kind.as_str(), "oneof" | "check" | "numeric" | "string")) {
         let vis = item_visibility(it, &get_then);
-        if vis.hidden || vis.greyed || !seen.insert((it.store.clone(), it.offset)) {
+        if vis.hidden || vis.greyed || it.permanent || !seen.insert((it.store.clone(), it.offset)) {
             continue;
         }
         let Some(value) = shown(it, then) else { continue };

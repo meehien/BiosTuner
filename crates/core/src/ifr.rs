@@ -479,6 +479,8 @@ pub fn formset(key: &str, ops: &[Op], strings: &HashMap<u16, String>) -> Formset
                     unused_if_zero: None,
                     internal: false,
                     never_shown: false,
+                    callback: ok && d.get(10).is_some_and(|f| f & 0x04 != 0),
+                    permanent: false,
                 };
                 if c == 0x06 {
                     it.default = Some(if ok && d[11] & 0x01 != 0 { 1 } else { 0 });
