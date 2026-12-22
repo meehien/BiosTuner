@@ -2,6 +2,10 @@
 
 What each version added, with the issue it came from.
 
+## 0.16.0 (#32)
+- The defaults are those the BIOS loads itself (#32). They are in StdDefaults, an AMI NVAR store in a raw file of the image, which has the default bytes of Setup, Ai Tweaker, AMD CBS, the fan and LED stores and a few more. A catalogue made from a capsule takes the default of a setting from there when its store is in it and the value is one the setting takes, so 53 defaults of 1805 and 1817 changed (23 in Setup, 19 in Ai Tweaker). AMD Overclocking, AMD PBS and the text fields keep the default of their form, as StdDefaults does not have them.
+- The carry-over of #30 leaves out a setting whose value the new BIOS holds already. The firmware sets 61 settings of AMD CBS itself at boot (IOMMU Enabled and so on, which StdDefaults has as Auto), so after a flash these drop out when the new BIOS sets them the same way. A tuned profile of 1805 carried onto the same values gives nothing, and onto a BIOS holding only zeros it gives 181 settings instead of 223.
+
 ## 0.15.0 (#31)
 - BiosTuner checks whether a profile it wrote is in the BIOS (#31). When it writes a .CMO it keeps the settings the profile changes against the BIOS of that moment, with both values, in a file next to the copy in BiosTunerData\profiles. The profiles page compares them with the BIOS and marks the profile with all changes in the BIOS, not loaded yet or the number in the BIOS, and Details lists the settings the BIOS holds with another value. A copy on the drive is known by its SHA-256. The profiles page counted every setting of the whole profile that differed from the BIOS until now, which mixed the changes with the rest of the stores.
 - After the restart the overview has a notice with the result for the newest of these profiles, which stays until it is closed.

@@ -14,6 +14,7 @@ pub mod firmware;
 pub mod ifr;
 pub mod live;
 pub mod make_catalog;
+pub mod nvar;
 pub mod nvram;
 pub mod paths;
 pub mod profile_check;

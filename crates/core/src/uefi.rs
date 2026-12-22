@@ -10,6 +10,8 @@ const LZMA: &str = "EE4E5898-3914-4259-9D6E-DC7BD79403CF";
 
 pub const SECTION_PE32: u8 = 0x10;
 pub const SECTION_RAW: u8 = 0x19;
+/// Not a section type: the body of a raw file (FFS type 0x01), which has no sections (AMI keeps NVAR stores there).
+pub const RAW_FILE: u8 = 0xF1;
 
 /// A section that holds no other sections, in the order of the image.
 #[derive(Clone, Debug)]
@@ -116,8 +118,10 @@ fn volume(fv: &[u8], out: &mut Vec<Leaf>) {
         }
         let name = guid(&h[..16]);
         let kind = h[18];
-        // Raw files and pad files hold no sections.
-        if kind != 0x01 && kind != 0xF0 {
+        // Raw files and pad files hold no sections; a raw file is kept whole.
+        if kind == 0x01 {
+            out.push(Leaf { kind: RAW_FILE, file: name.clone(), parent: name.clone(), data: h[hdr..size].to_vec() });
+        } else if kind != 0xF0 {
             sections(&h[hdr..size], &name, &name, out);
         }
         off = align(off + size, 8);

@@ -361,7 +361,14 @@ fn run() -> Result<()> {
                     std::fs::create_dir_all(&dir)?;
                     std::fs::write(dir.join("catalog.json"), serde_json::to_string(&made.catalog)?)?;
                     std::fs::write(dir.join("struct-fields.tsv"), biostuner_core::make_catalog::fields_tsv(&made.fields))?;
-                    println!("{}: BIOS {ver} of {board}, {} settings in {} pages, {} store fields", dir.display(), made.catalog.items.len(), made.catalog.forms.len(), made.fields.len());
+                    println!(
+                        "{}: BIOS {ver} of {board}, {} settings in {} pages, {} store fields, {} defaults from StdDefaults",
+                        dir.display(),
+                        made.catalog.items.len(),
+                        made.catalog.forms.len(),
+                        made.fields.len(),
+                        made.std_defaults
+                    );
                 }
                 Some("make") => {
                     let (json, tmpl) = (rest.get(1).context("which catalog.json?")?, rest.get(2).context("which .CMO or template?")?);
